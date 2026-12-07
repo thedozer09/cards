@@ -11,7 +11,7 @@ Hip Hop Drums.wav by CrushedLoops -- https://freesound.org/s/621600/ -- License:
 
 Dream Catcher by Vexento -- https://www.youtube.com/watch?v=nK5blLPbFyE -- License: Permission Given
 
-Tornado - Tornado Symbol Png, Transparent Png by Daniele Liverotti - https://www.pngitem.com/middle/JowxiT_tornado-tornado-symbol-png-transparent-png/ -- License: PUO
+tornado vector glyph icon for personal and commercial use by Muhammad Khaleeq - https://www.pngitem.com/middle/JowxiT_tornado-tornado-symbol-png-transparent-png/-- License: Attribution Required
 
 blank profile picture mystery man by WandererCreative - https://pixabay.com/vectors/blank-profile-picture-mystery-man-973460/ -- License: Pixabay Content License
 
