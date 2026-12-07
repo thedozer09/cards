@@ -790,13 +790,13 @@ button {
 
     text-align: center;
 
-    text-shadow:
+   text-shadow:
 
         0 0 8px rgba(33, 183, 255, 0.24);
 
-    word-break: break-all;
+    word-break: normal;
 
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
 
     visibility: visible;
 
@@ -928,9 +928,9 @@ button {
 
     text-align: center;
 
-    word-break: break-all;
+    word-break: normal;
 
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
 
 }
 

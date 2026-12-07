@@ -1,6 +1,6 @@
 
 const MAINTENANCE_ALERT_CONFIG = {
-    enabled: true, 
+    enabled: false, 
     text: "Scheduled Maintenance: Storm Cards is under maintenance and development until further notice."
 };
 
@@ -1888,30 +1888,10 @@ function queueIncomingGameNotifications(data) {
     if (Array.isArray(data.rarityChanges) && data.rarityChanges.length > 0) {
         data.rarityChanges.forEach(card => {
             pendingGameNotifications.push({
-                type: card.isRecord ? 'record_rarity_change' : 'rarity_change',
-                cardName: card.cardName || card.recordName,
+                type: 'rarity_change',
+                cardName: card.cardName,
                 oldRarity: card.oldRarity,
                 newRarity: card.newRarity
-            });
-        });
-    }
-
-    if (Array.isArray(data.recordRarityChanges) && data.recordRarityChanges.length > 0) {
-        data.recordRarityChanges.forEach(rec => {
-            pendingGameNotifications.push({
-                type: 'record_rarity_change',
-                recordName: rec.recordName || rec.cardName,
-                oldRarity: rec.oldRarity,
-                newRarity: rec.newRarity
-            });
-        });
-    }
-
-    if (Array.isArray(data.recordChanges) && data.recordChanges.length > 0) {
-        data.recordChanges.forEach(change => {
-            pendingGameNotifications.push({
-                type: 'record_change',
-                message: change.message
             });
         });
     }
