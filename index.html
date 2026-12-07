@@ -4,7 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Card Game</title>
-    <link rel="stylesheet" href="./style.css?v=170">
+    <link rel="stylesheet" href="./style.css?v=209">
+   
 </head>
 <body>
 
@@ -40,7 +41,7 @@
 
     <div id="loadingScreen" class="loadingScreen hidden">
         <div class="loadingContent">
-            <h1>Loading Card Game</h1>
+            <h1>Loading Storm Cards</h1>
             <div class="loadingSpinner"></div>
         </div>
     </div>
@@ -82,10 +83,10 @@
             </nav>
 
             <nav id="leaderboardsSubnav" class="subNavigation hidden">
-                <button id="rngTodayButton" class="subTabButton" type="button">RNG Today</button>
+                <button id="rngTodayButton" class="subTabButton" type="button">This Period's RNG Score</button>
                 <button id="rngAllTimeButton" class="subTabButton" type="button">RNG All Time</button>
                 <button id="cardsNetWorthButton" class="subTabButton" type="button">Cards Net Worth</button>
-                <button id="dailyPackScoreButton" class="subTabButton" type="button">Today's Card Pack Score</button>
+                <button id="dailyPackScoreButton" class="subTabButton" type="button">This Period's Pack Score</button>
             </nav>
 
             <nav id="cardsSubnav" class="subNavigation hidden">
@@ -144,7 +145,151 @@
 
                 </div>
 
-                <div id="cardsContent"></div>
+                <div id="cardsContent">
+                    <div id="myCollectionView" class="cardsSubview">
+                        <div class="collectionControlsRow">
+                            <div class="collectionSearchWrap">
+                                <input
+                                    type="text"
+                                    id="collectionSearchInput"
+                                    class="collectionSearchInput"
+                                    placeholder="Search cards by name..."
+                                    autocomplete="off"
+                                >
+                            </div>
+
+                           <div class="collectionSortWrap">
+                                <select id="collectionSortSelect" class="collectionSortSelect">
+                                    <option value="rarity_desc">Rarity: High to Low</option>
+                                    <option value="rarity_asc">Rarity: Low to High</option>
+                                    <option value="score_desc">Score: High to Low</option>
+                                </select>
+                            </div>
+
+                            <label class="collectionOwnedLabel">
+                                <input type="checkbox" id="collectionOwnedCheckbox" class="collectionOwnedCheckbox">
+                                <span>Owned Only</span>
+                            </label>
+                        </div>
+
+                        <div id="collectionRosterCount" class="collectionRosterCount">
+                            0 cards in roster
+                        </div>
+
+                        <div id="collectionCardsGrid" class="collectionCardsGrid"></div>
+                    </div>
+
+                    <div id="openPackView" class="cardsSubview hidden">
+                        <div class="subviewPlaceholder">Pack opening interface coming soon.</div>
+                    </div>
+
+                    <div id="tradesView" class="cardsSubview hidden">
+
+                        <div class="tradeSectionBlock">
+                            <div class="tradeSectionTitleRow">
+                                <span class="tradeSectionIcon">✦</span>
+                                <h3 class="tradeSectionHeading">Create New Trade</h3>
+                            </div>
+                            <p class="tradeSectionSubtitle">Enter a Discord User ID to verify a player and set up an exchange.</p>
+
+                            <div class="tradeRecipientBar">
+                                <input type="text" id="tradeTargetUserIdInput" class="tradeTargetInput" placeholder="Enter Discord User ID..." autocomplete="off">
+                                <button type="button" id="tradeVerifyTargetBtn" class="tradeVerifyBtn">Find Player</button>
+                            </div>
+
+                            <div id="tradeCreateBody" class="tradeCreateBody hidden">
+                                <div class="tradePlayerHeader">
+                                    <div class="tradePlayerInfo senderInfo">
+                                        <span class="tradeSideTag">YOU OFFER</span>
+                                    </div>
+                                    <div class="tradePlayerInfo recipientInfo">
+                                        <span class="tradeSideTag" id="tradeTargetUsernameDisplay">RECIPIENT OFFERS</span>
+                                    </div>
+                                </div>
+
+                                <div class="tradeColumnsContainer">
+                                    <div class="tradeSideColumn tradeSenderSide">
+                                        <h4>Your Cards</h4>
+                                        <input type="text" id="tradeSenderSearchInput" class="tradeCardFilterInput" placeholder="Search your cards..." autocomplete="off">
+                                        <div class="tradePickerRow">
+                                            <select id="tradeSenderCardSelect" class="tradeCardSelect">
+                                                <option value="">-- Choose Card --</option>
+                                            </select>
+                                            <select id="tradeSenderEditionSelect" class="tradeEditionSelect">
+                                                <option value="">-- Edition --</option>
+                                            </select>
+                                            <button type="button" id="tradeAddGiveCardBtn" class="tradeAddBtn">+ Add Card</button>
+                                        </div>
+                                        <div class="tradeStagedHeader">Selected to Give:</div>
+                                        <div id="tradeGiveCardsList" class="tradeSelectedList"></div>
+                                    </div>
+
+                                    <div class="tradeColumnDivider"></div>
+
+                                    <div class="tradeSideColumn tradeRecipientSide">
+                                        <h4>Their Cards</h4>
+                                        <input type="text" id="tradeTargetSearchInput" class="tradeCardFilterInput" placeholder="Search their cards..." autocomplete="off">
+                                        <div class="tradePickerRow">
+                                            <select id="tradeTargetCardSelect" class="tradeCardSelect">
+                                                <option value="">-- Choose Card --</option>
+                                            </select>
+                                            <select id="tradeTargetEditionSelect" class="tradeEditionSelect">
+                                                <option value="">-- Edition --</option>
+                                            </select>
+                                            <button type="button" id="tradeAddWantCardBtn" class="tradeAddBtn">+ Add Card</button>
+                                        </div>
+                                        <div class="tradeStagedHeader">Selected to Receive:</div>
+                                        <div id="tradeWantCardsList" class="tradeSelectedList"></div>
+                                    </div>
+                                </div>
+
+                                <div class="tradeSendActionRow">
+                                    <button type="button" id="tradeSendOfferBtn" class="tradeSendBtn">Send Trade Offer</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="tradePageSeparator">
+                            <span>Incoming & Outgoing</span>
+                        </div>
+
+                        <div class="tradeSectionBlock">
+                            <div class="tradeSectionTitleRow">
+                                <span class="tradeSectionIcon">📬</span>
+                                <h3 class="tradeSectionHeading">Incoming Offers</h3>
+                            </div>
+                            <p class="tradeSectionSubtitle">Trade offers sent to you by other players.</p>
+                            <div id="tradeIncomingList" class="tradesOfferCardsList"></div>
+                        </div>
+
+                        <div class="tradePageSeparator">
+                            <span>Pending Outgoing</span>
+                        </div>
+
+                        <div class="tradeSectionBlock">
+                            <div class="tradeSectionTitleRow">
+                                <span class="tradeSectionIcon">📤</span>
+                                <h3 class="tradeSectionHeading">Outgoing Offers</h3>
+                            </div>
+                            <p class="tradeSectionSubtitle">Trade offers you have sent that are waiting for a response.</p>
+                            <div id="tradeOutgoingList" class="tradesOfferCardsList"></div>
+                        </div>
+
+                        <div class="tradePageSeparator">
+                            <span>Activity History</span>
+                        </div>
+
+                        <div class="tradeSectionBlock">
+                            <div class="tradeSectionTitleRow">
+                                <span class="tradeSectionIcon">🕒</span>
+                                <h3 class="tradeSectionHeading">Recent Trades (Last 48 Hours)</h3>
+                            </div>
+                            <p class="tradeSectionSubtitle">Completed, declined, or canceled trade history.</p>
+                            <div id="tradeRecentList" class="tradesOfferCardsList"></div>
+                        </div>
+
+                    </div>
+                </div>
 
             </section>
 
@@ -162,7 +307,7 @@
 
     <div class="scrollRail"></div>
 
-    <script src="./script.js?v=170"></script>
+    <script src="./script.js?v=233"></script>
 
 </body>
 </html>

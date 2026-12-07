@@ -1,6 +1,36 @@
+
+const MAINTENANCE_ALERT_CONFIG = {
+    enabled: false, 
+    text: "Scheduled Maintenance: Storm Cards is under maintenance and development until further notice."
+};
+
+function updateMaintenanceAlertBanner() {
+    let banner = document.getElementById('scheduledMaintenanceAlert');
+
+    if (!MAINTENANCE_ALERT_CONFIG.enabled) {
+        if (banner) {
+            banner.remove();
+        }
+        return;
+    }
+
+    if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'scheduledMaintenanceAlert';
+        banner.className = 'scheduledMaintenanceAlert';
+        document.body.appendChild(banner);
+    }
+
+    banner.innerHTML = `
+        <span class="mAlertIcon">⚠️</span>
+        <span class="mAlertText">${MAINTENANCE_ALERT_CONFIG.text}</span>
+    `;
+}
+
 const screen1 = document.getElementById('screen1');  
 const screen2 = document.getElementById('screen2');  
-const testButton = document.getElementById('testButton');  
+const testButton = document.getElementById('testButton');
+ 
 const rngButton = document.getElementById('rngButton');  
 const errorMessage = document.getElementById('errorMessage');  
 const activityMusic = document.getElementById('activityMusic'); 
@@ -8,9 +38,254 @@ const musicToggleButton = document.getElementById('musicToggleButton');
 const tosGate = document.getElementById('tosGate');
 const tosAgreeButton = document.getElementById('tosAgreeButton');
 const discoverSound = document.getElementById('discoversound');
+const DISCORD_CLIENT_ID = "1371190489629593750";
 
+let tosTimeoutTimer = null;
+let isTosTimedOut = false;
+const TOS_TIMEOUT_DURATION = 30000; // 30 seconds
 
+function setOAuthStatus(text) {
+    let badge = document.getElementById('oauthStatusBadge');
+    if (!badge) {
+        badge = document.createElement('div');
+        badge.id = 'oauthStatusBadge';
+        badge.style.position = 'fixed';
+        badge.style.top = '20px';
+        badge.style.left = '50%';
+        badge.style.transform = 'translateX(-50%)';
+        badge.style.zIndex = '999999';
+        badge.style.padding = '10px 22px';
+        badge.style.background = 'rgba(10, 22, 36, 0.94)';
+        badge.style.border = '1.5px solid #38bdf8';
+        badge.style.borderRadius = '999px';
+        badge.style.color = '#38bdf8';
+        badge.style.fontSize = '14px';
+        badge.style.fontWeight = '800';
+        badge.style.letterSpacing = '0.5px';
+        badge.style.boxShadow = '0 6px 20px rgba(0, 0, 0, 0.5)';
+        badge.style.pointerEvents = 'none';
+        document.body.appendChild(badge);
+    }
+    badge.textContent = `⏳ ${text}`;
+    badge.classList.remove('hidden');
+
+    const loading = document.getElementById('loadingScreen');
+    if (loading && !loading.classList.contains('hidden')) {
+        const heading = loading.querySelector('h1');
+        if (heading) {
+            heading.dataset.prevText = heading.dataset.prevText || heading.textContent;
+            heading.textContent = text;
+        }
+    }
+}
+
+function clearOAuthStatus() {
+    const badge = document.getElementById('oauthStatusBadge');
+    if (badge) {
+        badge.remove();
+    }
+    const loading = document.getElementById('loadingScreen');
+    if (loading) {
+        const heading = loading.querySelector('h1');
+        if (heading && heading.dataset.prevText) {
+            heading.textContent = heading.dataset.prevText;
+            delete heading.dataset.prevText;
+        }
+    }
+}
+
+function startTosTimeoutTimer() {
+    clearTosTimeoutTimer();
+    isTosTimedOut = false;
+
+    if (tosAgreeButton) {
+        tosAgreeButton.disabled = false;
+        tosAgreeButton.style.pointerEvents = '';
+        tosAgreeButton.style.opacity = '';
+        tosAgreeButton.style.cursor = '';
+    }
+
+    tosTimeoutTimer = setTimeout(() => {
+        handleTosTimeout();
+    }, TOS_TIMEOUT_DURATION);
+}
+
+function clearTosTimeoutTimer() {
+    if (tosTimeoutTimer) {
+        clearTimeout(tosTimeoutTimer);
+        tosTimeoutTimer = null;
+    }
+}
+
+function handleTosTimeout() {
+    clearTosTimeoutTimer();
+    isTosTimedOut = true;
+
+    if (tosAgreeButton) {
+        tosAgreeButton.disabled = true;
+        tosAgreeButton.style.pointerEvents = 'none';
+        tosAgreeButton.style.opacity = '0.4';
+        tosAgreeButton.style.cursor = 'not-allowed';
+    }
+
+    if (errorMessage) {
+        errorMessage.textContent = '⚠️ TOS backend timeout. Please reconnect to agree.';
+        errorMessage.classList.remove('hidden');
+        errorMessage.style.position = 'fixed';
+        errorMessage.style.bottom = '20px';
+        errorMessage.style.left = '50%';
+        errorMessage.style.transform = 'translateX(-50%)';
+        errorMessage.style.zIndex = '9999999';
+        if (errorMessage.parentElement !== document.body) {
+            document.body.appendChild(errorMessage);
+        }
+    }
+}
+let isReconnectingSession = false;
+let reconnectAttempts = 0;
+const MAX_RECONNECT_ATTEMPTS = 5;
+
+let cachedDiscordSdkInstance = null;
+
+let isForceMuted = false;
+let wasMusicMutedBeforeForce = false;
+let musicFadeAnimFrame = null;
+
+function fadeAudioVolume(audio, targetVolume, durationMs = 500, onComplete = null) {
+    if (!audio) return;
+    if (musicFadeAnimFrame) {
+        cancelAnimationFrame(musicFadeAnimFrame);
+        musicFadeAnimFrame = null;
+    }
+
+    const startVolume = audio.volume;
+    const startTime = performance.now();
+
+    function step(now) {
+        const elapsed = now - startTime;
+        const progress = Math.min(elapsed / durationMs, 1);
+        const eased = 0.5 - 0.5 * Math.cos(progress * Math.PI);
+        audio.volume = Math.max(0, Math.min(1, startVolume + (targetVolume - startVolume) * eased));
+
+        if (progress < 1) {
+            musicFadeAnimFrame = requestAnimationFrame(step);
+        } else {
+            musicFadeAnimFrame = null;
+            audio.volume = targetVolume;
+            if (onComplete) onComplete();
+        }
+    }
+    musicFadeAnimFrame = requestAnimationFrame(step);
+}
+
+function enableForceMute() {
+    if (isForceMuted) return;
+    isForceMuted = true;
+    wasMusicMutedBeforeForce = !activityMusic || activityMusic.muted || activityMusic.volume === 0;
+
+    if (activityMusic && !wasMusicMutedBeforeForce) {
+        fadeAudioVolume(activityMusic, 0, 400, () => {
+            if (isForceMuted && activityMusic) {
+                activityMusic.muted = true;
+            }
+            updateActivityMusicButton();
+        });
+    } else if (activityMusic) {
+        activityMusic.muted = true;
+        updateActivityMusicButton();
+    }
+}
+
+function disableForceMute() {
+    if (!isForceMuted) return;
+    isForceMuted = false;
+
+    if (!wasMusicMutedBeforeForce && activityMusicAllowed && tosMusicApproved && activityMusic) {
+        activityMusic.volume = 0;
+        activityMusic.muted = false;
+        const playPromise = activityMusic.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.then(() => { activityMusicStarted = true; }).catch(() => {});
+        }
+        fadeAudioVolume(activityMusic, 0.25, 600);
+    } else if (activityMusic) {
+        activityMusic.muted = true;
+    }
+    updateActivityMusicButton();
+}
+
+async function handleDiscordSdkInitialization(sdkCode) {
+    setOAuthStatus(isReconnectingSession ? "Reconnecting OAuth2..." : "OAuth2 authenticating...");
+    try {
+        console.log("⏳ Initializing Discord SDK received from Mid...");
+
+        if (!cachedDiscordSdkInstance) {
+            const blob = new Blob([sdkCode], { type: 'application/javascript' });
+            const blobUrl = URL.createObjectURL(blob);
+            const module = await import(blobUrl);
+            URL.revokeObjectURL(blobUrl);
+
+            const SdkClass = module.DiscordSDK || module.default?.DiscordSDK || module.default;
+            if (!SdkClass) {
+                throw new Error("DiscordSDK class not found in loaded payload.");
+            }
+
+            cachedDiscordSdkInstance = new SdkClass(DISCORD_CLIENT_ID, {
+                disableConsoleLogOverride: true
+            });
+
+            await cachedDiscordSdkInstance.ready();
+            console.log("⏳ Discord SDK ready! Requesting OAuth code...");
+        }
+
+        const { code } = await cachedDiscordSdkInstance.commands.authorize({
+            client_id: DISCORD_CLIENT_ID,
+            response_type: 'code',
+            state: '',
+            prompt: 'none',
+            scope: ['identify', 'applications.commands']
+        });
+
+        if (isReconnectingSession) {
+            console.log("📤 Sending standalone reconnect command with OAuth code to Mid...");
+            socket.send(JSON.stringify({
+                protocol: "cardgame",
+                version: 1,
+                request: "reconnect",
+                info: { code: code }
+            }));
+        } else {
+            console.log("📤 Sending initial authenticate command with OAuth code to Mid...");
+            socket.send(JSON.stringify({
+                protocol: "cardgame",
+                version: 1,
+                request: "authenticate",
+                info: { code: code }
+            }));
+        }
+   } catch (err) {
+        clearOAuthStatus();
+        console.error("❌ Discord SDK Auth Error:", err);
+
+        if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({
+                protocol: "cardgame",
+                version: 1,
+                request: "auth_cancelled",
+                info: { error: err.message }
+            }));
+        }
+
+        handleActivityLaunchRequiredMessage({
+            type: "activity_launch_required",
+            data: {
+                message: "We could not match this Activity connection to the Discord user who launched it. Joining this way is not supported. Close this Activity and relaunch Storm Cards using a Storm Cards Activity launch button or the /stormcards slash command."
+            }
+        });
+    }
+}
 let socket = null;  
+let isAuthenticated = false;
 let tosMusicApproved = false;
 let activityMusicStarted = false;
 let activityMusicAllowed = false;
@@ -106,7 +381,7 @@ function initializeActivityMusic() {
         { once: true } 
     ); 
 
-    if ( 
+   if ( 
         musicToggleButton 
     ) { 
         musicToggleButton.addEventListener( 
@@ -120,21 +395,37 @@ function initializeActivityMusic() {
                     return; 
                 } 
 
-                if ( 
-                    activityMusic.muted 
-                ) { 
-                    activityMusic.muted = false; 
-                    startActivityMusic(); 
-                } else { 
-                    activityMusic.muted = true; 
-                } 
+                if (isForceMuted) {
+                    if (activityMusic) activityMusic.muted = true;
+                    updateActivityMusicButton();
+                    return;
+                }
 
-                updateActivityMusicButton(); 
+                const isCurrentlyMuted = !activityMusic || activityMusic.muted || activityMusic.volume === 0;
+
+                if (isCurrentlyMuted) { 
+                    wasMusicMutedBeforeForce = false;
+                    activityMusic.volume = 0;
+                    activityMusic.muted = false;
+
+                    const playPromise = activityMusic.play();
+                    if (playPromise && typeof playPromise.catch === 'function') {
+                        playPromise.then(() => { activityMusicStarted = true; }).catch(() => {});
+                    }
+
+                    updateActivityMusicButton(); 
+                    fadeAudioVolume(activityMusic, 0.25, 500);
+                } else { 
+                    wasMusicMutedBeforeForce = true;
+                    fadeAudioVolume(activityMusic, 0, 400, () => {
+                        activityMusic.muted = true;
+                        updateActivityMusicButton();
+                    });
+                } 
             } 
         ); 
-    } 
-} 
-
+    }
+}
 function showTosGate() {
     if (activityLaunchBlocked) {
         return;
@@ -152,14 +443,19 @@ function showTosGate() {
 
     if (tosGate) {
         tosGate.classList.remove('hidden');
+        initializeCardGameTermsToggle();
     }
-    if (musicToggleButton) {
+   if (musicToggleButton) {
     musicToggleButton.classList.add('hidden');
 }
 
 if (statsButton) {
     statsButton.classList.remove('hidden');
 }
+
+    startTosTimeoutTimer();
+
+
 }
 
 function handleTosStatusMessage(message) {
@@ -187,7 +483,8 @@ function handleTosStatusMessage(message) {
         return true;
     }
 
-   if (message.data.accepted === true) {
+ if (message.data.accepted === true) {
+    clearTosTimeoutTimer();
     tosAcceptanceKnown = true;
     tosMusicApproved = true;
     showLoadingScreenAndLaunch();
@@ -214,6 +511,8 @@ function handleActivityLaunchRequiredMessage(message) {
         return false;
     }
 
+    clearOAuthStatus();
+    clearTosTimeoutTimer();
     activityLaunchBlocked = true;
 
     if (appLaunchTimer) {
@@ -279,10 +578,172 @@ function handleActivityLaunchRequiredMessage(message) {
     return true;
 }
 
+function stopAllGameAudio() {
+    if (activityMusic) {
+        activityMusic.pause();
+        activityMusic.currentTime = 0;
+        activityMusic.muted = true;
+    }
+
+    if (discoverSound) {
+        discoverSound.pause();
+        discoverSound.currentTime = 0;
+        discoverSound.muted = true;
+    }
+
+    document.querySelectorAll('audio, video').forEach(media => {
+        try {
+            media.pause();
+            media.currentTime = 0;
+        } catch (e) {}
+    });
+
+    activityMusicAllowed = false;
+    activityMusicStarted = false;
+
+    if (musicToggleButton) {
+        musicToggleButton.classList.add('hidden');
+    }
+}
+
+function handleBannedStatusMessage(message) {
+    if (!message || typeof message !== 'object') {
+        return false;
+    }
+
+    const isBanned = message.type === 'banned' || message.command === 'banned' || message.status === 'banned';
+    if (!isBanned) {
+        return false;
+    }
+
+    stopAllGameAudio();
+
+    if (appLaunchTimer) {
+        clearTimeout(appLaunchTimer);
+        appLaunchTimer = null;
+    }
+
+    activityLaunchBlocked = true;
+    appLaunchStarted = false;
+    tosAcceptanceKnown = false;
+
+    if (mainScreen) mainScreen.classList.add('hidden');
+    if (tosGate) tosGate.classList.add('hidden');
+    if (loadingScreen) loadingScreen.classList.add('hidden');
+
+    const banReason = (
+        (message.data && (message.data.reason || message.data.message)) ||
+        message.reason ||
+        message.message ||
+        'Violation of DOWDataLab Terms of Service.'
+    );
+
+    const existing = document.getElementById('systemNoticeOverlay');
+    if (existing) existing.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'systemNoticeOverlay';
+    overlay.className = 'systemNoticeOverlay';
+    overlay.innerHTML = `
+        <div class="systemNoticeBox">
+            <div class="systemNoticeHeader">DOWDataLab Security Notice</div>
+            <div class="systemNoticeTitle">Access Terminated</div>
+            <p class="systemNoticeBody">
+                You are banned from accessing <strong>Storm Cards</strong> because you violated the DOWDataLab Terms of Service or engaged in behavior resulting in a permanent suspension.
+            </p>
+            <div class="systemNoticeDetailPanel">
+                <span class="systemNoticeLabel">Reason</span>
+                ${banReason}
+            </div>
+            <p class="systemNoticeFooter">
+                Client access has been revoked. If you believe this action was taken in error, contact DOWDataLab administration.
+            </p>
+        </div>
+    `;
+
+    document.body.appendChild(overlay);
+
+    try {
+        if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.close();
+        }
+    } catch (e) {}
+
+    return true;
+}
+
+function handleInServiceStatusMessage(message) {
+    if (!message || typeof message !== 'object') {
+        return false;
+    }
+
+    const isInService = (
+        message.type === 'in_service' || 
+        message.command === 'in_service' || 
+        message.type === 'maintenance' || 
+        message.command === 'maintenance'
+    );
+
+    if (!isInService) {
+        return false;
+    }
+
+    stopAllGameAudio();
+
+    if (appLaunchTimer) {
+        clearTimeout(appLaunchTimer);
+        appLaunchTimer = null;
+    }
+
+    activityLaunchBlocked = true;
+    appLaunchStarted = false;
+
+    if (mainScreen) mainScreen.classList.add('hidden');
+    if (tosGate) tosGate.classList.add('hidden');
+    if (loadingScreen) loadingScreen.classList.add('hidden');
+
+    const serviceDetails = (
+        (message.data && (message.data.message || message.data.details || message.data.reason)) ||
+        message.message ||
+        message.details ||
+        message.reason ||
+        'The game is currently offline for technical service and scheduled maintenance.'
+    );
+
+    const existing = document.getElementById('systemNoticeOverlay');
+    if (existing) existing.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'systemNoticeOverlay';
+    overlay.className = 'systemNoticeOverlay';
+    overlay.innerHTML = `
+        <div class="systemNoticeBox">
+            <div class="systemNoticeHeader">DOWDataLab System Status</div>
+            <div class="systemNoticeTitle">Technical Service & Maintenance</div>
+            <p class="systemNoticeBody">
+                <strong>Storm Cards</strong> is currently down for technical service and maintenance. Access is temporarily unavailable while maintenance is being performed.
+            </p>
+            <div class="systemNoticeDetailPanel">
+                <span class="systemNoticeLabel">Details</span>
+                ${serviceDetails}
+            </div>
+            <button class="systemNoticeRefreshBtn" onclick="location.reload()">Check Status / Reconnect</button>
+            <p class="systemNoticeFooter">
+                Service will resume once maintenance is complete.
+            </p>
+        </div>
+    `;
+
+    document.body.appendChild(overlay);
+    return true;
+}
+
 function sendTosRequestAndContinue() {
-    if (activityLaunchBlocked) {
+    if (activityLaunchBlocked || isTosTimedOut) {
         return;
     }
+
+    clearTosTimeoutTimer();
 
     if (!socket || socket.readyState !== WebSocket.OPEN) {
         if (errorMessage) {
@@ -323,25 +784,70 @@ if (activityMusic) {
     }
 }
 
-function initializeWebSocket() {  
+function initializeWebSocket(isReconnect = false) {  
+    isReconnectingSession = isReconnect;
     const socketUrl = `wss://${window.location.host}/ws`;  
 
-    console.log("Connecting directly to Discord Proxy route:", socketUrl);  
-    socket = new WebSocket(socketUrl);  
+    console.log("Connecting directly to Discord Proxy route:", socketUrl, isReconnect ? "(RECONNECT 1001)" : "(INITIAL)");  
+    socket = new WebSocket(socketUrl);
 
-  socket.addEventListener('open', () => {  
-    console.log("Connected to card game backend");  
-    errorMessage.classList.add("hidden");  
+let heartbeatInterval = null;
 
-    requestRngServerTime();
+socket.addEventListener('open', () => {  
+        console.log("Connected to card game backend, awaiting SDK payload...");  
+        errorMessage.classList.add("hidden");  
+        isAuthenticated = false;
 
-    
+        if (heartbeatInterval) clearInterval(heartbeatInterval);
+        heartbeatInterval = setInterval(() => {
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({
+                    protocol: "cardgame",
+                    version: 1,
+                    request: "ping"
+                }));
+            }
+        }, 10000);
     });
   
-    socket.addEventListener('message', event => {  
+ socket.addEventListener('message', event => {  
         try {  
             const data = JSON.parse(event.data);  
-            console.log("Backend message:", data);  
+
+            
+            if (data.type === "pong") {
+                return;
+            }
+
+            console.log("Backend message:", data);
+
+            if (data.type === "init_sdk") {
+                handleDiscordSdkInitialization(data.sdkCode);
+                return;
+            }
+
+          if (data.type === "authenticated") {
+                clearOAuthStatus();
+                console.log(`✅ Authenticated with Mid as Discord User ${data.userId}`);
+                isAuthenticated = true;
+                currentAuthenticatedUserId = String(data.userId).trim();
+                reconnectAttempts = 0;
+
+                if (isReconnectingSession) {
+                    errorMessage.textContent = "✅ Connection restored!";
+                    errorMessage.classList.remove("hidden");
+                    setTimeout(() => {
+                        errorMessage.classList.add("hidden");
+                    }, 2500);
+                    requestPackOptions();
+                } else {
+                    errorMessage.classList.add("hidden");
+                }
+
+                isReconnectingSession = false;
+                requestRngServerTime();
+                return;
+            }
 
             if (handleActivityLaunchRequiredMessage(data)) {
                 return;
@@ -351,12 +857,25 @@ function initializeWebSocket() {
                 return;
             }
 
+            if (handleBannedStatusMessage(data)) {
+                return;
+            }
+
+            if (handleInServiceStatusMessage(data)) {
+                return;
+            }
+
             if (data.type === "connected") {  
                 console.log("Card game connection established");  
                 return;  
             }  
 
-            if (handleCardGameStatsMessage(data)) {
+           if (handleCardGameStatsMessage(data)) {
+                return;
+            }
+
+            if (data.type === "game_notifications") {
+                queueIncomingGameNotifications(data.data);
                 return;
             }
 
@@ -432,6 +951,7 @@ function initializeWebSocket() {
 
             if (data.type === "rng_error") {  
                 rngRequestPending = false;  
+                disableForceMute();
 
                 const message =  
                     data.data &&  
@@ -447,6 +967,7 @@ function initializeWebSocket() {
 
             if (data.type === "request_error") {  
                 rngRequestPending = false;  
+                disableForceMute();
 
                 const message =  
                     data.data &&  
@@ -458,12 +979,69 @@ function initializeWebSocket() {
                 errorMessage.classList.remove("hidden");  
                 initializeRngGenerateButton();  
                 return;  
-            }  
+            }
 
             if (data.type === "rng_test") {  
                 return;  
             }  
+            if (data.type === "collection_data_send") {
+                handleCollectionDataResponse(data.data);
+                return;
+            }
+if (data.type === "pack_options_result") {
+                handlePackOptionsResponse(data.data);
+                return;
+            }
 
+           if (data.type === "pack_opened_result") {
+                handlePackOpenedResult(data.data);
+                return;
+            }
+
+          if (data.type === "leaderboard_data") {
+                handleIncomingLeaderboardData(data.data);
+                return;
+            }
+
+            if (data.type === "leaderboard_aggregating_notice") {
+                console.log("ℹ️ Leaderboard is currently aggregating.");
+                return;
+            }
+
+           if (data.type === "pack_error") {
+                handlePackError(data.data);
+                return;
+            }
+
+            if (data.type === "trade_recipient_result") {
+                handleTradeRecipientResult(data.data);
+                return;
+            }
+
+            if (data.type === "create_trade_result") {
+                handleTradeCreated(data.data);
+                return;
+            }
+
+            if (data.type === "trades_data_result") {
+                renderTradesData(data.data);
+                return;
+            }
+
+            if (data.type === "trade_action_result") {
+                handleTradeActionResult(data.data);
+                return;
+            }
+
+           if (data.type === "trade_error") {
+                const errorMsg = data.data?.message || 'Trade operation failed.';
+                showTradeToast(errorMsg, "error");
+                
+                if (errorMsg.toLowerCase().includes("not a registered player") || errorMsg.toLowerCase().includes("valid discord user id") || errorMsg.toLowerCase().includes("yourself")) {
+                    setRecipientFeedback(errorMsg, "error");
+                }
+                return;
+            }
         } catch (err) {  
             errorMessage.textContent = "⚠️ Error: " + (err && err.message ? err.message : String(err));  
             errorMessage.classList.remove("hidden");  
@@ -471,19 +1049,41 @@ function initializeWebSocket() {
     });  
 
     socket.addEventListener('close', (event) => {  
-        console.log(`WebSocket connection closed. Code: ${event.code}, Reason: ${event.reason}`);  
+        if (heartbeatInterval) {
+            clearInterval(heartbeatInterval);
+            heartbeatInterval = null;
+        }
+        clearOAuthStatus();
+        clearTosTimeoutTimer();
+        isAuthenticated = false;
+        console.log(`WebSocket connection closed. Code: ${event.code}, Reason: ${event.reason}`);
+
+        if (event.code === 1001) {
+            if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+                reconnectAttempts++;
+                errorMessage.textContent = "⚠️ Connection lost, attempting to reconnect...";
+                errorMessage.classList.remove("hidden");
+                console.log(`🔄 Attempting auto-reconnect on 1001 (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})...`);
+                setTimeout(() => {
+                    initializeWebSocket(true);
+                }, 1500);
+                return;
+            } else {
+                errorMessage.textContent = "❌ Failed to maintain connection. Please rejoin.";
+                errorMessage.classList.remove("hidden");
+                return;
+            }
+        }
 
         if (event.code === 1006) {  
             errorMessage.textContent = "❌ ERROR: Proxy Handoff Failure (1006). Discord's network engine cannot ping port, or inactivity timeout occured. Please reconnect.";  
         } else if (event.code === 1015) {  
             errorMessage.textContent = "❌ ERROR: SSL Handshake failure (1015). Discord required a secure connection that backend container port didn't accept.";  
-        } else if (event.code === 1001) {  
-            errorMessage.textContent = "⚠️ Disconnected (Code: 1001). Discord failed to keep a stable connection. Please reconnect.";  
         } else {  
             errorMessage.textContent = `⚠️ Disconnected (Code: ${event.code}). Reason: ${event.reason || 'Game had a issue keeping a stable connection, please reconnect.'}`;  
         }  
         errorMessage.classList.remove("hidden");  
-    });  
+    });
 
     socket.addEventListener('error', (err) => {  
         console.error("WebSocket Error Stack:", err);  
@@ -500,8 +1100,8 @@ function initializeWebSocket() {
 function requestRngServerTime() {  
     if (  
         !socket ||  
-        socket.readyState !==  
-            WebSocket.OPEN  
+        socket.readyState !== WebSocket.OPEN ||
+        !isAuthenticated
     ) {  
         return;  
     }  
@@ -513,7 +1113,7 @@ function requestRngServerTime() {
             request: "get_time"  
         })  
     );  
-}  
+} 
 
 testButton.addEventListener('click', () => {  
     screen1.classList.add('hidden');  
@@ -561,7 +1161,8 @@ const rngTodayButton = document.getElementById('rngTodayButton');
 const rngAllTimeButton = document.getElementById('rngAllTimeButton');
 const cardsNetWorthButton = document.getElementById('cardsNetWorthButton');
 const dailyPackScoreButton = document.getElementById('dailyPackScoreButton');
-dailyPackScoreButton.textContent = "This Period's Pack Score";
+if (rngTodayButton) rngTodayButton.textContent = "This Period's RNG Score";
+if (dailyPackScoreButton) dailyPackScoreButton.textContent = "This Period's Pack Score";
 const openPackButton = document.getElementById('openPackButton');
 const myCollectionButton = document.getElementById('myCollectionButton');
 const tradesButton = document.getElementById('tradesButton');
@@ -573,59 +1174,284 @@ function createCardGameTermsPanel() {
         return null;
     }
 
-    let panel = currentTosGate.querySelector('#cardGameTosDetails');
+    const dialog = currentTosGate.querySelector('.tosDialog') || currentTosGate;
 
+    
+    let panel = currentTosGate.querySelector('#cardGameTosDetails');
     if (!panel) {
         panel = document.createElement('section');
         panel.id = 'cardGameTosDetails';
         panel.className = 'cardGameTosDetails hidden';
-        panel.setAttribute('aria-label', 'Card Game Terms of Service');
-        currentTosGate.appendChild(panel);
+        panel.setAttribute('aria-label', 'Storm Cards Terms of Service and Privacy Policy');
+        dialog.appendChild(panel);
     }
 
     let heading = panel.querySelector('.cardGameTosDetailsHeading');
-
     if (!heading) {
         heading = document.createElement('h3');
         heading.className = 'cardGameTosDetailsHeading';
         panel.prepend(heading);
     }
-
-    heading.textContent = 'Card Game Terms of Service';
+    heading.textContent = 'Storm Cards Terms of Service & Privacy Policy';
 
     let content = panel.querySelector('.cardGameTosDetailsContent');
-
     if (!content) {
         content = document.createElement('div');
         content.className = 'cardGameTosDetailsContent';
         panel.appendChild(content);
     }
 
-    content.textContent = 'Short version: only the Card Game section of the Terms of Service applies to this Activity. Other sections do not apply to the card game.';
+    content.innerHTML = `
+        <div class="tosLegalWrapper">
+            <!-- Metadata & Intellectual Property Notice -->
+            <div class="tosLegalMeta">
+                <p>
+                    <strong>Storm Cards is copyrighted material owned and operated by Hunter Games Studios.</strong><br>
+                    <strong>DOWDataLab is an unregistered trademark of Hunter Games Studios.</strong>
+                </p>
+                <p class="tosScopeHighlight">
+                    <strong>SCOPE:</strong> These Terms of Service and Privacy Policy apply <strong>EXCLUSIVELY to Storm Cards</strong>. Other DOWDataLab software, bots, websites, and external platforms are governed by their own independent agreements.
+                </p>
+            </div>
 
-    const existingFullTermsLink = panel.querySelector('.cardGameFullTermsLink');
+            <!-- ============================================== -->
+            <!-- PART I: TERMS OF SERVICE                       -->
+            <!-- ============================================== -->
+            <div class="tosHeaderDivider">
+                <h4>PART I: TERMS OF SERVICE</h4>
+                <span>Last Updated: October 21, 2026</span>
+            </div>
 
-    if (existingFullTermsLink) {
-        existingFullTermsLink.remove();
+            <div class="tosSectionBlock">
+                <h5>1. Service Scope & "As-Is" Availability</h5>
+                <p>
+                    Storm Cards is an interactive educational, archival, and collectible tornado card Activity. Access is granted strictly on an <strong>"AS-IS"</strong> and <strong>"AS-AVAILABLE"</strong> basis without warranties of any kind, whether express, statutory, or implied.
+                </p>
+                <p>
+                    Hunter Games Studios and DOWDataLab do not guarantee uninterrupted server uptime, bug-free operation, or permanent retention of digital items. We reserve the full right to modify, rebalance, adjust, remove, or discontinue any card, mechanic, point value, or the game entirely at any time without prior liability. Notice of material updates to these terms will be formally announced through our communication channels.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>2. Emergency Weather & Life Safety Disclaimer</h5>
+                <p>
+                    <strong>STORM CARDS IS NOT AN EMERGENCY ALERT SYSTEM OR REAL-TIME RADAR TOOL.</strong> All data, records, radar captures, and storm profiles featured in the game are historical, educational, or illustrative in nature. Under no circumstances should this software be utilized for severe weather forecasting, life safety decisions, or active storm monitoring. Always consult the National Weather Service (NWS) or local civil authorities during severe weather.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>3. Age Requirement & Platform Compliance</h5>
+                <p>
+                    You must be at least <strong>13 years of age</strong> (or the minimum legal digital consent age required by your country of residence) to access Storm Cards. By launching this Activity, you certify that you meet Discord's minimum age requirements and agree to comply with Discord's Terms of Service and Community Guidelines.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>4. Third-Party Platforms, Infrastructure & Outages</h5>
+                <p>
+                    Storm Cards operates through and interfaces with third-party platforms, including <strong>Discord</strong>, <strong>Trello</strong>, and backend cloud servers. Your use of this Activity is subject to the respective terms and privacy policies of these third-party platform providers.
+                </p>
+                <p>
+                    <strong>OUTAGE DISCLAIMER:</strong> DOWDataLab is not responsible for temporary service interruptions, network latency, or downtime caused by outages, rate limits, or maintenance events originating from Discord, Atlassian/Trello APIs, or third-party cloud infrastructure. Outages on third-party platforms do not entitle users to compensation, refunds, or virtual asset restorations.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>5. Mandatory Geographic Exclusions</h5>
+                <p>
+                    Due to regional regulatory standards regarding digital randomized collectibles, access is strictly prohibited from certain territories. You legally certify and warrant under penalty of permanent account termination that <strong>YOU ARE NOT ACCESSING, RESIDING IN, LOCATED IN, OR ROUTING TRAFFIC FROM:</strong>
+                </p>
+                <ul class="tosLegalList">
+                    <li>The Netherlands</li>
+                    <li>Belgium</li>
+                    <li>South Korea</li>
+                    <li>The People's Republic of China</li>
+                    <li>Vietnam</li>
+                </ul>
+                <p>
+                    Circumventing geographic restrictions via VPNs, proxies, or IP masquerading constitutes a material breach resulting in immediate and permanent account suspension.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>6. Virtual Collectibles & Strict Prohibition of Real-Money Trading (RMT)</h5>
+                <p>
+                    All cards, packs, records, and points within Storm Cards are virtual entertainment licenses with <strong>NO CASH VALUE</strong> and no monetary redemption equivalent. You explicitly agree that you shall <strong>NOT</strong> sell, buy, auction, barter, or transfer any card or digital asset for:
+                </p>
+                <ul class="tosLegalList">
+                    <li>Real-world fiat currency (USD, EUR, etc.) or peer-to-peer transfers;</li>
+                    <li>Cryptocurrency or digital tokens;</li>
+                    <li>External physical merchandise, goods, or deliveries;</li>
+                    <li>Real-world favors, services, Discord Nitro, subscriptions, or off-platform perks;</li>
+                    <li>Any other tangible or intangible consideration outside native game mechanics.</li>
+                </ul>
+                <p>
+                    Cards may <strong>ONLY</strong> be traded card-for-card through the official, sanctioned in-game trading interface. Any off-platform trading, RMT, or cross-account resource funneling will result in an <strong>immediate permanent ban and an irreversible total wipe of all account data and card inventories</strong>.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>7. Trade Finality & No Trade Reversals</h5>
+                <p>
+                    All trades executed and confirmed through the official in-game trading menu are <strong>permanent and final</strong>. DOWDataLab staff and developers will not reverse completed trades, mediate interpersonal disputes, or restore cards lost due to user error, misclicks, or buyer's remorse. Trade restorations will only be considered in the rare event of a confirmed, server-side data corruption or technical system failure.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>8. Anti-Exploitation, Automation & Economy Rollbacks</h5>
+                <p>
+                    The use of macros, auto-clickers, generation bots, packet injection, reverse engineering, or exploiting glitches is strictly prohibited. If an exploit or calculation defect results in unintended cards or point balances, DOWDataLab reserves the right to execute targeted inventory rollbacks or account resets to preserve game integrity.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>9. Responsible Vulnerability Disclosure & Developer Discretionary Rewards</h5>
+                <p>
+                    We strongly encourage the responsible, confidential disclosure of software bugs, calculation defects, WebSocket vulnerabilities, or duplication glitches. Players who discover an exploit must immediately report it privately to <strong>dozer1853</strong> on Discord or via a confidential support ticket in the official DOWDataLab Discord server. Good-faith reporting will never result in disciplinary action; conversely, abusing, sharing, or weaponizing an exploit will result in an immediate permanent ban.
+                </p>
+                <p>
+                    <strong>DEVELOPER REWARDS FOR BUG REPORTS:</strong> At their sole discretion and evaluated objectively without personal bias, developers may choose to <strong>REWARD</strong> players with cards, digital items, or other in-game perks for good-faith vulnerability reports that lead to active bug fixes, or for any other community contribution the developers deem worthy of recognition. Any such rewards are discretionary gifts and do not constitute an ongoing entitlement or contractual obligation.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>10. Discord Community Ban Mirroring</h5>
+                <p>
+                    Storm Cards operates in coordination with the broader DOWDataLab Discord community. If an individual is banned, suspended, or blacklisted from the official DOWDataLab Discord server for harassment, hate speech, threats, safety violations, or severe misconduct, DOWDataLab reserves the right to concurrently terminate or suspend that individual's access to the Storm Cards Activity.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>11. Storm Chasing Vehicles, Community Figures & DOWDataLab Members</h5>
+                <p>
+                    Storm Cards features commemorative and historical cards highlighting real-world storm chasing vehicles, scientific research equipment, notable figures from the severe weather community, and members affiliated with DOWDataLab community history. These cards exist in good faith to archive severe weather documentation, field science, and project milestones.
+                </p>
+                <p>
+                    <strong>REMOVAL & OPT-OUT PROCESS:</strong> Any storm chaser, researcher, community figure, vehicle owner, or DOWDataLab member whose likeness, persona, equipment, or community record is depicted on a card may request its review, modification, or removal without hassle. To submit a removal request, contact <strong>dozer1853</strong> directly on Discord, or open a support ticket in the official <strong>DOWDataLab Discord server</strong>.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>12. Community Weather & Storm Suggestions</h5>
+                <p>
+                    We actively encourage our community to suggest historical tornadoes, significant storm events, unusual meteorological occurrences, research vehicles, or community ideas to be added into Storm Cards. You can submit suggestions through the designated community channels in the official <strong>DOWDataLab Discord server</strong>. By submitting a suggestion, you grant DOWDataLab permission to research, create, and implement the card concept within the game without royalty, licensing fee, or compensation.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>13. Historical Media, Photographic Attribution & Fair Use</h5>
+                <p>
+                    Photographic, radar, and historical meteorological data are incorporated for educational, scientific, and commemorative archival purposes under fair use doctrine. If you are a photographer, researcher, or copyright owner seeking attribution adjustment, credit updates, or removal of card media, please submit an inquiry to <strong>dozer1853</strong> on Discord or join the official DOWDataLab Discord server.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>14. Inquiries & Community Support</h5>
+                <p>
+                    For inquiries, feedback, or support regarding Storm Cards or these terms, you may contact <strong>dozer1853</strong> directly via Discord, or join the official <strong>DOWDataLab Discord server</strong> (accessible via the link in the bot's Discord profile bio).
+                </p>
+            </div>
+
+            <!-- ============================================== -->
+            <!-- PART II: PRIVACY POLICY                        -->
+            <!-- ============================================== -->
+            <div class="tosHeaderDivider">
+                <h4>PART II: PRIVACY POLICY</h4>
+                <span>Last Updated: October 21, 2026</span>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>1. Scope</h5>
+                <p>
+                    This Privacy Policy applies solely to information processed and stored by <strong>Storm Cards</strong>. It does not govern other DOWDataLab software, bots, websites, or services.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>2. Information We Collect</h5>
+                <p>
+                    When you launch or interact with Storm Cards, the application processes and stores the following standard, publicly accessible Discord profile data:
+                </p>
+                <ul class="tosLegalList">
+                    <li>Your <strong>Discord User ID</strong> (unique numerical identifier)</li>
+                    <li>Your <strong>Discord Username</strong></li>
+                    <li>Your <strong>Discord Display Name</strong> (Global Name)</li>
+                    <li>Your <strong>Discord Profile Picture</strong> (Avatar URL)</li>
+                </ul>
+                <p>
+                    <strong>WHAT WE DO NOT COLLECT:</strong> Storm Cards does <strong>NOT</strong> collect, log, track, or store your IP address, physical location, email address, payment credentials, phone number, or private off-platform personal identifiers.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>3. How Data is Stored & Used</h5>
+                <p>
+                    Account data is stored securely using <strong>Trello</strong> API infrastructure and backend database servers. Data is utilized strictly to provide core game functionality, including:
+                </p>
+                <ul class="tosLegalList">
+                    <li>Maintaining your card inventory and pack history;</li>
+                    <li>Managing roll cooldowns, points, and leaderboard standings;</li>
+                    <li>Verifying player identities during card-for-card trades;</li>
+                    <li>Enforcing bans, suspensions, and maintenance lockouts.</li>
+                </ul>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>4. Featured Cards, Chasers & Historical DOWDataLab Community Records</h5>
+                <p>
+                    Storm Cards includes commemorative cards and historical records of storm chasers, research vehicles, and individuals affiliated with DOWDataLab and community history. In the case of DOWDataLab affiliates, these cards may reference historical organizational occurrences, including non-public milestones such as staff promotions, demotions, role transitions, and organizational records.
+                </p>
+                <p>
+                    <strong>OPT-OUT REQUESTS:</strong> Any individual whose identity, equipment, or community record is featured in a card entry may request to opt out or have their card reviewed or removed by joining the official <strong>DOWDataLab Discord server</strong> (linked in the bot's bio) and submitting an inquiry.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>5. Your Rights: Data Viewing, Inactivity & Deletion</h5>
+                <p>
+                    You have the right to inspect what data is stored about your account or request the complete deletion of your Storm Cards player data. Comprehensive guidelines on exercising your data rights and full deletion procedures are governed by the overarching <strong>DOWDataLab Terms of Service linked in the bot's Discord profile bio</strong>, or you can submit a direct request to <strong>dozer1853</strong> on Discord.
+                </p>
+            </div>
+
+            <div class="tosSectionBlock">
+                <h5>6. Policy Updates</h5>
+                <p>
+                    We reserve the right to update this Privacy Policy as game systems evolve. Any updates will be formally announced through our standard communication channels.
+                </p>
+            </div>
+        </div>
+    `;
+
+   
+    let sensitivityBlock = currentTosGate.querySelector('#stormCardsSensitivityNotice');
+    if (!sensitivityBlock) {
+        sensitivityBlock = document.createElement('div');
+        sensitivityBlock.id = 'stormCardsSensitivityNotice';
+        sensitivityBlock.className = 'stormCardsSensitivityNotice';
+        dialog.appendChild(sensitivityBlock);
     }
 
-    let fullTermsNotice = panel.querySelector('.cardGameFullTermsNotice');
-
-    if (!fullTermsNotice) {
-        fullTermsNotice = document.createElement('p');
-        fullTermsNotice.className = 'cardGameFullTermsNotice';
-        fullTermsNotice.style.display = 'block';
-        fullTermsNotice.style.marginTop = '12px';
-        fullTermsNotice.style.fontSize = '13px';
-        fullTermsNotice.style.lineHeight = '1.5';
-        panel.appendChild(fullTermsNotice);
-    }
-
-    fullTermsNotice.textContent = "The full Terms of Service can be found in the bot's profile.";
+    sensitivityBlock.innerHTML = `
+        <div class="sensitivityHeader">
+            <span class="sensitivityIcon">⚠️</span>
+            <strong>A Note on Sensitivity</strong>
+        </div>
+        <p>
+            <strong>Storm Cards</strong> is developed primarily as an <strong>interactive educational archive, severe weather documentation, and atmospheric science project</strong>. Its core objective is to promote meteorological literacy and document historic, noteworthy, or lesser-known tornadoes, severe storms, and atmospheric dynamics you may not have previously known about. While designed to be an engaging and enjoyable card-collecting experience for weather enthusiasts, its foundation is education, storm research, and meteorological history.
+        </p>
+        <p>
+            The developers and DOWDataLab explicitly recognize that severe convective storms, tornadoes, and natural disasters cause profound human grief, displacement, emotional trauma, and lasting hardship for individuals, families, and communities. Storm Cards is deliberately, strictly, and categorically <strong>NOT designed, marketed, or intended to be insensitive, disrespectful, or trivializing toward anyone who has lived through or been affected by severe weather tragedies.</strong>
+        </p>
+        <p class="sensitivityExclusion">
+            <strong>STRICT EXCLUSION OF DAMAGE, INJURY, AND LOSS OF LIFE:</strong> To maintain solemn respect for all communities affected by severe storms, <strong>ALL</strong> card stats, point values, classifications, records, and rarity tiers are calculated <strong>EXCLUSIVELY from objective meteorological physics and physical atmospheric characteristics</strong>. Under no circumstances do cards, scoring mechanics, or point formulas factor in, reward, or celebrate property destruction, structural damage, economic devastation, personal injuries, or fatalities. Human tragedy plays absolutely zero role in card evaluations or gameplay rewards.
+        </p>
+        <p class="sensitivityZeroTol">
+            DOWDataLab enforces an uncompromising, non-negotiable <strong>zero-tolerance policy</strong> against any player who utilizes usernames, in-game features, community channels, or related communications to mock victims, celebrate disaster devastation, or display insensitivity toward impacted populations anywhere within or associated with this game. Violators will face an immediate, permanent ban and a complete, irreversible player data wipe.
+        </p>
+    `;
 
     return panel;
 }
-
 function initializeCardGameTermsToggle() {
     const currentTosGate = document.getElementById('tosGate');
 
@@ -633,70 +1459,64 @@ function initializeCardGameTermsToggle() {
         return;
     }
 
-    let links = Array.from(currentTosGate.querySelectorAll('a')).filter(link => {
-        return (
-            !link.classList.contains('cardGameFullTermsLink') &&
-            (
-                link.id === 'tosLink' ||
-                link.hasAttribute('data-card-game-tos') ||
-                /terms of service|card game terms/i.test(link.textContent || '')
-            )
-        );
+    const dialog = currentTosGate.querySelector('.tosDialog') || currentTosGate;
+    const agreeBtn = currentTosGate.querySelector('#tosAgreeButton') || currentTosGate.querySelector('.tosAgreeButton') || currentTosGate.querySelector('#tosAcceptButton');
+
+    currentTosGate.querySelectorAll('h1, h2, h3, h4, p, span').forEach(el => {
+        if (/card game/i.test(el.textContent || '') && !el.classList.contains('cardGameTosDetailsHeading')) {
+            el.textContent = el.textContent.replace(/card game/gi, 'Storm Cards');
+        }
     });
 
-    if (links.length === 0) {
-        const firstLink = currentTosGate.querySelector('a');
+    const panel = createCardGameTermsPanel();
+    const sensitivityBlock = currentTosGate.querySelector('#stormCardsSensitivityNotice');
 
-        if (firstLink) {
-            links = [firstLink];
+    let toggleLink = currentTosGate.querySelector('#tosLink') || 
+                     currentTosGate.querySelector('.tosTermsToggle') || 
+                     currentTosGate.querySelector('a[data-card-game-tos]');
+
+    if (!toggleLink) {
+        toggleLink = document.createElement('a');
+        toggleLink.href = '#';
+        toggleLink.id = 'tosLink';
+        toggleLink.className = 'tosTermsToggle';
+        dialog.appendChild(toggleLink);
+    }
+
+    toggleLink.textContent = 'View Storm Cards Terms of Service & Privacy Policy ▼';
+    toggleLink.setAttribute('role', 'button');
+    toggleLink.setAttribute('tabindex', '0');
+    toggleLink.setAttribute('aria-expanded', 'false');
+
+    
+    if (agreeBtn && agreeBtn.parentNode) {
+        agreeBtn.parentNode.insertBefore(toggleLink, agreeBtn);
+        agreeBtn.after(sensitivityBlock);
+        if (panel) {
+            sensitivityBlock.after(panel);
         }
     }
 
-    if (links.length === 0) {
-        createCardGameTermsPanel();
-        return;
-    }
+    const handleToggle = (e) => {
+        if (e) e.preventDefault();
+        const isOpening = panel.classList.contains('hidden');
+        panel.classList.toggle('hidden', !isOpening);
+        toggleLink.setAttribute('aria-expanded', String(isOpening));
+        toggleLink.textContent = isOpening 
+            ? 'Hide Storm Cards Terms of Service & Privacy Policy ▲' 
+            : 'View Storm Cards Terms of Service & Privacy Policy ▼';
 
-    const panel = createCardGameTermsPanel();
+        if (isOpening) {
+            panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+    };
 
-    if (!panel) {
-        return;
-    }
-
-    links.forEach(link => {
-        link.classList.add('tosTermsToggle');
-        link.removeAttribute('href');
-        link.removeAttribute('target');
-        link.setAttribute('role', 'button');
-        link.setAttribute('tabindex', '0');
-        link.setAttribute('aria-controls', panel.id);
-        link.setAttribute('aria-expanded', 'false');
-
-        const togglePanel = () => {
-            const isOpening = panel.classList.contains('hidden');
-            panel.classList.toggle('hidden', !isOpening);
-            link.setAttribute('aria-expanded', String(isOpening));
-
-            if (isOpening) {
-                panel.scrollIntoView({
-                    behavior: 'smooth',
-                    block: 'nearest'
-                });
-            }
-        };
-
-        link.addEventListener('click', event => {
-            event.preventDefault();
-            togglePanel();
-        });
-
-        link.addEventListener('keydown', event => {
-            if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                togglePanel();
-            }
-        });
-    });
+    toggleLink.onclick = handleToggle;
+    toggleLink.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+            handleToggle(e);
+        }
+    };
 }
 
 function initializeSimpleButtonEffects() {
@@ -801,6 +1621,7 @@ function initializeActivityNavigationLayout() {
 }
 initializeCardGameTermsToggle();
 initializeSimpleButtonEffects();
+updateMaintenanceAlertBanner();
 
 const screenHeaders = document.querySelectorAll('.tabHeader');  
 
@@ -1058,6 +1879,116 @@ function startRngRollLoading(callback) {
 initializeTabLoadingScreens(); 
 
 
+
+const pendingGameNotifications = [];
+let isShowingGameNotification = false;
+function queueIncomingGameNotifications(data) {
+    if (!data) return;
+
+    if (Array.isArray(data.rarityChanges) && data.rarityChanges.length > 0) {
+        data.rarityChanges.forEach(card => {
+            pendingGameNotifications.push({
+                type: 'rarity_change',
+                cardName: card.cardName,
+                oldRarity: card.oldRarity,
+                newRarity: card.newRarity
+            });
+        });
+    }
+
+    if (Array.isArray(data.userChanges) && data.userChanges.length > 0) {
+        data.userChanges.forEach(change => {
+            pendingGameNotifications.push({
+                type: 'user_change',
+                message: change.message
+            });
+        });
+    }
+
+    triggerNextNotificationIfReady();
+}
+
+function triggerNextNotificationIfReady() {
+    const loading = document.getElementById('loadingScreen');
+    const isLoading = loading && !loading.classList.contains('hidden');
+
+    if (isLoading || !appLaunchStarted || isShowingGameNotification) {
+        return;
+    }
+
+    if (pendingGameNotifications.length === 0) {
+        return;
+    }
+
+    const nextNotice = pendingGameNotifications.shift();
+    displayGameNotificationModal(nextNotice);
+}
+function displayGameNotificationModal(notice) {
+    isShowingGameNotification = true;
+
+    const overlay = document.createElement('div');
+    overlay.className = 'gameNotificationOverlay';
+
+    const box = document.createElement('div');
+    box.className = 'gameNotificationBox';
+
+    if (notice.type === 'rarity_change') {
+        box.innerHTML = `
+            <div class="gameNotificationHeader">Notice</div>
+            <div class="gameNotificationTitle">Card Rarity Changed</div>
+            <div class="gameNotifSingleCardBox">
+                <div class="gameNotifCardName">${notice.cardName}</div>
+                <div class="gameNotifRarityShift">
+                    <span class="gameNotifOldRarity" data-rarity="${(notice.oldRarity || '').toLowerCase()}">${notice.oldRarity}</span>
+                    <span class="gameNotifArrow">➔</span>
+                    <span class="gameNotifNewRarity" data-rarity="${(notice.newRarity || '').toLowerCase()}">${notice.newRarity}</span>
+                </div>
+            </div>
+            <button type="button" class="gameNotifOkBtn" id="gameNotifOkBtn">OK</button>
+        `;
+    } else if (notice.type === 'record_rarity_change') {
+        box.innerHTML = `
+            <div class="gameNotificationHeader">RNG Record Notice</div>
+            <div class="gameNotificationTitle">Record Rarity Changed</div>
+            <div class="gameNotifSingleCardBox">
+                <div class="gameNotifCardName">${notice.recordName || notice.cardName}</div>
+                <div class="gameNotifRarityShift">
+                    <span class="gameNotifOldRarity" data-rarity="${(notice.oldRarity || '').toLowerCase()}">${notice.oldRarity}</span>
+                    <span class="gameNotifArrow">➔</span>
+                    <span class="gameNotifNewRarity" data-rarity="${(notice.newRarity || '').toLowerCase()}">${notice.newRarity}</span>
+                </div>
+            </div>
+            <button type="button" class="gameNotifOkBtn" id="gameNotifOkBtn">OK</button>
+        `;
+    } else if (notice.type === 'record_change') {
+        box.innerHTML = `
+            <div class="gameNotificationHeader">RNG Notice</div>
+            <div class="gameNotificationTitle">Record Adjustment</div>
+            <p class="gameNotificationMessage">${notice.message}</p>
+            <button type="button" class="gameNotifOkBtn" id="gameNotifOkBtn">OK</button>
+        `;
+    } else if (notice.type === 'user_change') {
+        box.innerHTML = `
+            <div class="gameNotificationHeader">Inventory Notice</div>
+            <div class="gameNotificationTitle">Developer Adjustment</div>
+            <p class="gameNotificationMessage">${notice.message}</p>
+            <button type="button" class="gameNotifOkBtn" id="gameNotifOkBtn">OK</button>
+        `;
+    }
+
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+
+    const okBtn = box.querySelector('#gameNotifOkBtn');
+    okBtn.addEventListener('click', () => {
+        overlay.remove();
+        isShowingGameNotification = false;
+        setTimeout(() => {
+            triggerNextNotificationIfReady();
+        }, 120);
+    });
+}
+
 function showLoadingScreenAndLaunch() {
     if (activityLaunchBlocked || appLaunchStarted) {
         return;
@@ -1082,11 +2013,16 @@ if (statsButton) {
    if (activityMusic) {
     activityMusicAllowed = tosMusicApproved;
     activityMusic.muted = !tosMusicApproved;
-    activityMusic.volume = 0.25;
     updateActivityMusicButton();
 
     if (tosMusicApproved) {
-        startActivityMusic();
+        activityMusic.volume = 0;
+        activityMusic.muted = false;
+        const playPromise = activityMusic.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.then(() => { activityMusicStarted = true; }).catch(() => {});
+        }
+        fadeAudioVolume(activityMusic, 0.25, 800);
     }
 }
 
@@ -1117,7 +2053,7 @@ setTimeout(() => {
         updateScrollRail();
         requestCardGameStats();
 
-        if ( 
+       if ( 
             rngStoredResultScrollPending && 
             rngResultPanel 
         ) { 
@@ -1131,7 +2067,9 @@ setTimeout(() => {
             ); 
         } 
 
-        maybePlayRngLaunchFlash();  
+        maybePlayRngLaunchFlash();
+
+        triggerNextNotificationIfReady();
     }, 3000);
 }
 
@@ -1142,10 +2080,12 @@ if (tosAgreeButton) {
 
 
 function hideAllMainScreens() {
-    generateScreen.classList.add('hidden');
-    leaderboardsScreen.classList.add('hidden');
-    cardsScreen.classList.add('hidden');
-    statsScreen.classList.add('hidden');
+    [generateScreen, leaderboardsScreen, cardsScreen, statsScreen].forEach(screen => {
+        if (screen) {
+            screen.classList.add('hidden');
+            screen.style.display = 'none'; 
+        }
+    });
 }
 
 function setActiveTopButton(button) {
@@ -1160,43 +2100,55 @@ function setActiveTopButton(button) {
 }
 
 function updateSecondaryNavigation(screen) {
+    const isLeaderboards = screen === leaderboardsScreen;
+    const isCards = screen === cardsScreen;
+
     if (leaderboardsSubnav) {
-        leaderboardsSubnav.classList.add('hidden');
-    }
-    if (cardsSubnav) {
-        cardsSubnav.classList.add('hidden');
+        leaderboardsSubnav.classList.toggle('hidden', !isLeaderboards);
+        leaderboardsSubnav.style.display = isLeaderboards ? '' : 'none';
     }
 
-    if (screen === leaderboardsScreen && leaderboardsSubnav) {
-        leaderboardsSubnav.classList.remove('hidden');
-    } else if (screen === cardsScreen && cardsSubnav) {
-        cardsSubnav.classList.remove('hidden');
+    if (cardsSubnav) {
+        cardsSubnav.classList.toggle('hidden', !isCards);
+        cardsSubnav.style.display = isCards ? '' : 'none';
     }
 
     if (cardsNavigationRow) {
-        cardsNavigationRow.style.display = screen === cardsScreen ? 'flex' : 'none';
+        cardsNavigationRow.style.display = isCards ? 'flex' : 'none';
+        cardsNavigationRow.classList.toggle('hidden', !isCards);
     }
+
     if (collectionStats) {
-        collectionStats.classList.toggle('hidden', screen !== cardsScreen);
+        collectionStats.classList.toggle('hidden', !isCards);
+        collectionStats.style.display = isCards ? 'flex' : 'none';
     }
 }
 
 function switchTab(button, screen) {
+    window.scrollTo(0, 0);
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+
+    disableForceMute();
+    isOpeningPack = false;
+
     setActiveTopButton(button);
     hideAllMainScreens();
     screen.classList.remove('hidden');
+    screen.style.display = ''; // Restore active screen display
     updateSecondaryNavigation(screen);
-    if (musicToggleButton) {
-    musicToggleButton.classList.remove('hidden');
-}
 
-if (statsButton) {
-    statsButton.classList.remove('hidden');
-}
+   if (musicToggleButton) {
+        musicToggleButton.classList.remove('hidden');
+    }
 
-setTimeout(() => {
-    enforceRngThemeForActiveScreen();
-}, 150);
+    if (statsButton) {
+        statsButton.classList.remove('hidden');
+    }
+
+    setTimeout(() => {
+        enforceRngThemeForActiveScreen();
+    }, 150);
 
     if (screen === generateScreen) {
         handleRngGenerateTabActivation();
@@ -1220,9 +2172,17 @@ setTimeout(() => {
 }
 
 function switchToStats() {
+    window.scrollTo(0, 0);
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+
+    disableForceMute();
+    isOpeningPack = false;
+
     setActiveTopButton(statsButton);
     hideAllMainScreens();
     statsScreen.classList.remove('hidden');
+    statsScreen.style.display = ''; // Restore stats display
     updateSecondaryNavigation(statsScreen);
     if (musicToggleButton) {
     musicToggleButton.classList.remove('hidden');
@@ -1247,6 +2207,10 @@ function setSubnavSelection(button, parent, content, viewName, headingText) {
         return;
     }
 
+    window.scrollTo(0, 0);
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+
     parent.querySelectorAll('button').forEach(item => {
         item.classList.remove('active');
         item.setAttribute('aria-pressed', 'false');
@@ -1269,7 +2233,6 @@ function setSubnavSelection(button, parent, content, viewName, headingText) {
     if (content === cardsContent) {
         createCollectionStats();
         collectionStats.classList.remove('hidden');
-        requestCardGameStats();
 
         if (latestCardGameStatsData) {
             updateCardGameCountDisplays(latestCardGameStatsData);
@@ -1292,29 +2255,32 @@ leaderboardsButton.addEventListener('click', () => {
         'cards-net-worth',
         'Cards Net Worth'
     );
+    requestLeaderboard('cards-net-worth');
 });
 
 cardsButton.addEventListener('click', () => {
     switchTab(cardsButton, cardsScreen);
     setSubnavSelection(
-        myCollectionButton,
+        openPackButton,
         cardsSubnav,
         cardsContent,
-        'my-collection',
-        'My Collection'
+        'open-pack',
+        'Open Pack'
     );
+    switchCardsSubview('pack');
+    requestPackOptions(); 
 });
 
 statsButton.addEventListener('click', switchToStats);
-
 rngTodayButton.addEventListener('click', () => {
     setSubnavSelection(
         rngTodayButton,
         leaderboardsSubnav,
         leaderboardsContent,
-        'rng-today',
-        'RNG Today'
+        'rng-this-period',
+        "This Period's RNG Score"
     );
+    requestLeaderboard('rng-this-period');
 });
 
 rngAllTimeButton.addEventListener('click', () => {
@@ -1325,6 +2291,7 @@ rngAllTimeButton.addEventListener('click', () => {
         'rng-all-time',
         'RNG All Time'
     );
+    requestLeaderboard('rng-all-time');
 });
 
 cardsNetWorthButton.addEventListener('click', () => {
@@ -1335,6 +2302,7 @@ cardsNetWorthButton.addEventListener('click', () => {
         'cards-net-worth',
         'Cards Net Worth'
     );
+    requestLeaderboard('cards-net-worth');
 });
 
 dailyPackScoreButton.addEventListener('click', () => {
@@ -1345,6 +2313,7 @@ dailyPackScoreButton.addEventListener('click', () => {
         'daily-pack-score',
         "This Period's Pack Score"
     );
+    requestLeaderboard('daily-pack-score');
 });
 
 openPackButton.addEventListener('click', () => {
@@ -1355,6 +2324,8 @@ openPackButton.addEventListener('click', () => {
         'open-pack',
         'Open Pack'
     );
+    switchCardsSubview('pack');
+    requestPackOptions();
 });
 
 myCollectionButton.addEventListener('click', () => {
@@ -1365,6 +2336,8 @@ myCollectionButton.addEventListener('click', () => {
         'my-collection',
         'My Collection'
     );
+    switchCardsSubview('collection');
+    triggerCollectionTabRequest();
 });
 
 tradesButton.addEventListener('click', () => {
@@ -1375,6 +2348,8 @@ tradesButton.addEventListener('click', () => {
         'trades',
         'Trades'
     );
+    switchCardsSubview('trades');
+    initializeTradesFrontend();
 });
 
 const scrollRail = document.querySelector('.scrollRail');  
@@ -1496,12 +2471,22 @@ function createCollectionStats() {
 }
 
 function updateCardGameCountDisplays(statsData) {
-    const recordsDiscovered = statsData
-        ? statsData.recordsDiscovered
-        : undefined;
-    const totalRecords = statsData
-        ? statsData.totalRecords
-        : undefined;
+    let recordsDiscovered = statsData ? statsData.recordsDiscovered : undefined;
+    const totalRecords = statsData ? statsData.totalRecords : undefined;
+
+    let cardsDiscovered = statsData ? statsData.cardsDiscovered : undefined;
+    let cardsOwned = statsData ? statsData.cardsOwned : undefined;
+    const totalCards = statsData ? statsData.totalCards : undefined;
+
+    if (typeof recordsDiscovered === 'number' && typeof totalRecords === 'number' && totalRecords > 0) {
+        recordsDiscovered = Math.min(recordsDiscovered, totalRecords);
+    }
+    if (typeof cardsDiscovered === 'number' && typeof totalCards === 'number' && totalCards > 0) {
+        cardsDiscovered = Math.min(cardsDiscovered, totalCards);
+    }
+    if (typeof cardsOwned === 'number' && typeof totalCards === 'number' && totalCards > 0) {
+        cardsOwned = Math.min(cardsOwned, totalCards);
+    }
 
     if (rngRecordsDiscoveredCount) {
         rngRecordsDiscoveredCount.textContent =
@@ -1510,12 +2495,12 @@ function updateCardGameCountDisplays(statsData) {
 
     if (collectionCardsDiscoveredValue) {
         collectionCardsDiscoveredValue.textContent =
-            `${formatStatsValue(statsData ? statsData.cardsDiscovered : undefined)} out of ${formatStatsValue(statsData ? statsData.totalCards : undefined)} cards discovered`;
+            `${formatStatsValue(cardsDiscovered)} out of ${formatStatsValue(totalCards)} cards discovered`;
     }
 
     if (collectionCardsOwnedValue) {
         collectionCardsOwnedValue.textContent =
-            `${formatStatsValue(statsData ? statsData.cardsOwned : undefined)} out of ${formatStatsValue(statsData ? statsData.totalCards : undefined)} cards owned`;
+            `${formatStatsValue(cardsOwned)} out of ${formatStatsValue(totalCards)} cards owned`;
     }
 }
 
@@ -1757,44 +2742,50 @@ function updateScrollRail() {
     document.documentElement.style.minHeight = '';  
     document.body.style.minHeight = ''; 
 
-    const pageHeight = Math.max(  
-        document.documentElement.scrollHeight,  
-        document.body.scrollHeight,  
-        mainScreen.scrollHeight,  
-        window.innerHeight  
-    );  
+    if (scrollRail) {
+        scrollRail.style.height = '0px';
+    }
 
-    document.documentElement.style.minHeight = `${pageHeight}px`;  
-    document.body.style.minHeight = `${pageHeight}px`; 
+    const activeScreen = [generateScreen, leaderboardsScreen, cardsScreen, statsScreen].find(
+        s => s && !s.classList.contains('hidden') && s.style.display !== 'none'
+    ) || mainScreen;
+
+    const nav = document.querySelector('.navigation');
+    const navHeight = nav ? nav.offsetHeight : 0;
+    const activeContentHeight = (activeScreen ? activeScreen.scrollHeight : 0) + navHeight;
+    const windowHeight = window.innerHeight;
 
     if (!scrollRail) {  
         return;  
-    }  
+    }
+
+    const scrollableDistance = Math.max(0, activeContentHeight - windowHeight);
+
+    if (scrollableDistance <= 0) {
+        scrollRail.classList.add('hidden');
+        scrollRail.style.height = '0px';
+        scrollRail.innerHTML = '';
+        return;
+    }
 
     const spacing = 250;  
     const edgeInset = 36;  
     const positions = [];  
+    const usableHeight = Math.max(0, activeContentHeight - (edgeInset * 2));  
 
-    const usableHeight = Math.max(  
-        0,  
-        pageHeight - (edgeInset * 2)  
-    );  
-
-    const indicatorCount = Math.max(  
-        1,  
-        Math.floor(usableHeight / spacing) + 1  
-    );  
+    const indicatorCount = Math.max(1, Math.floor(usableHeight / spacing) + 1);  
 
     if (indicatorCount === 1) {  
-        positions.push(pageHeight / 2);  
+        positions.push(activeContentHeight / 2);  
     } else {  
         for (let i = 0; i < indicatorCount; i++) {  
             positions.push(edgeInset + (i * spacing));  
         }  
     }  
 
-    scrollRail.style.height = `${pageHeight}px`;  
-    scrollRail.innerHTML = '';  
+    scrollRail.classList.remove('hidden');
+    scrollRail.style.height = `${activeContentHeight}px`;  
+    scrollRail.innerHTML = ''; 
 
     for (let i = 0; i < positions.length; i++) {  
         const indicator = document.createElement('div');  
@@ -1999,121 +2990,32 @@ function stopNormalButtonWiggle(button) {
 
 const RNG_RARITY_COLORS = {  
     uncommon: "#94a3b8",      // grey
-    common: "#1b8a43",        // dark green
+    common: "#22c55e",        // green
     rare: "#38bdf8",          // light blue
-    epic: "#f472b6",          // pink
-    legendary: "#facc15",     // yellow
+    epic: "#c084fc",          // stealth purple
+    legendary: "#facc15",     // gold / yellow
     mythical: "#ef4444",      // red
-    celestial: "#1d4ed8",     // dark blue
-    divine: "#84cc16",        // lime green
-    transcendent: "#ff5599",  // animated rainbow / rgb
-    cosmic: "#a855f7",        // purple-black gradient
-    omnipotent: "#ffffff"     // white-black gradient
+    celestial: "#60a5fa",     // blue
+    divine: "#a3e635",        // lime green
+    transcendent: "#ff5599",  // rainbow accent
+    cosmic: "#a855f7",        // purple-black
+    omnipotent: "#ffffff"     // white-black
 };  
 
 const RNG_RARITY_GRADIENTS = { 
-    uncommon: 
-        `linear-gradient( 
-            135deg, 
-            #475569 0%, 
-            #334155 28%, 
-            #26313f 55%, 
-            #1e252e 78%, 
-            #14181f 100% 
-        )`, 
-    common: 
-        `linear-gradient( 
-            135deg, 
-            #1b5e20 0%, 
-            #164e1b 28%, 
-            #143e18 55%, 
-            #0f2e13 78%, 
-            #0a1f0d 100% 
-        )`, 
-    rare: 
-        `linear-gradient( 
-            135deg, 
-            #0284c7 0%, 
-            #0369a1 28%, 
-            #075985 55%, 
-            #1691d8 78%, 
-            #1574b4 100% 
-        )`, 
-    epic: 
-        `linear-gradient( 
-            135deg, 
-            #db2777 0%, 
-            #be185d 28%, 
-            #df0c61 55%, 
-            #ec0062 78%, 
-            #ce045c 100% 
-        )`, 
-    legendary: 
-        `linear-gradient( 
-            135deg, 
-            #ca8a04 0%, 
-            #b46b05 28%, 
-            #c58a0a 55%, 
-            #d1a207 78%, 
-            #eb9310 100% 
-        )`, 
-    mythical: 
-        `linear-gradient( 
-            135deg, 
-            #dc2626 0%, 
-            #b91c1c 28%, 
-            #991b1b 55%, 
-            #910707 78%, 
-            #750707 100% 
-        )`, 
-    celestial: 
-        `linear-gradient( 
-            135deg, 
-            #1d4ed8 0%, 
-            #1e40af 28%, 
-            #1e3a8a 55%, 
-            #172554 78%, 
-            #080e22 100% 
-        )`, 
-    divine: 
-        `linear-gradient( 
-            135deg, 
-            #65a30d 0%, 
-            #4d7c0f 28%, 
-            #6db60f 55%, 
-            #6db806 78%, 
-            #426811 100% 
-        )`, 
-    transcendent: 
-        `linear-gradient( 
-            135deg, 
-            #ff0055 0%, 
-            #ff7700 20%, 
-            #ffea00 40%, 
-            #00e676 60%, 
-            #00b0ff 80%, 
-            #aa00ff 100% 
-        )`, 
-    cosmic: 
-        `linear-gradient( 
-            135deg, 
-            #6b21a8 0%, 
-            #4c1d95 30%, 
-            #2e1065 60%, 
-            #13032a 85%, 
-            #05000d 100% 
-        )`, 
-    omnipotent: 
-        `linear-gradient( 
-            135deg, 
-            #ffffff 0%, 
-            #9ca3af 25%, 
-            #374151 55%, 
-            #111827 80%, 
-            #000000 100% 
-        )` 
-}; 
-
+    uncommon: `linear-gradient(135deg, #242e3b 0%, #151c24 100%)`,     // visible slate grey
+    common: `linear-gradient(135deg, #143522 0%, #0c2014 100%)`,       // rich forest green
+    rare: `linear-gradient(135deg, #143554 0%, #0c2035 100%)`,         // deep sapphire blue
+    epic: `linear-gradient(135deg, #351c52 0%, #1e0f30 100%)`,         // rich midnight purple
+    legendary: `linear-gradient(135deg, #422d0d 0%, #251906 100%)`,    // warm bronze gold
+    mythical: `linear-gradient(135deg, #401414 0%, #240909 100%)`,     // deep ruby red
+    celestial: `linear-gradient(135deg, #162952 0%, #0d1833 100%)`,    // stellar deep blue
+    divine: `linear-gradient(135deg, #283a12 0%, #172208 100%)`,       // deep moss olive
+    // Multi-color special tiers:
+    transcendent: `linear-gradient(135deg, #ff0055 0%, #ff7700 20%, #ffea00 40%, #00e676 60%, #00b0ff 80%, #aa00ff 100%)`, // Rainbow
+    cosmic: `linear-gradient(135deg, #6b21a8 0%, #4c1d95 30%, #2e1065 60%, #13032a 85%, #05000d 100%)`,                     // Purple-Black
+    omnipotent: `linear-gradient(135deg, #ffffff 0%, #9ca3af 25%, #374151 55%, #111827 80%, #000000 100%)`                  // White-Black
+};
 const RNG_RARITY_THEME_CLASSES = [ 
     'rng-rarity-uncommon', 
     'rng-rarity-common', 
@@ -2283,6 +3185,8 @@ function sanitizeRngStoredResult(payload) {
     return { 
         record: payload.record ?? '', 
         rarity: payload.rarity ?? 'Unknown', 
+        finalRarity: payload.finalRarity ?? payload.final_rarity ?? null,
+        baseRarity: payload.baseRarity ?? payload.rarity ?? null,
         points: payload.points ?? '0', 
         lifetimeRecordScore: 
             payload.lifetimeRecordScore ?? 
@@ -2295,10 +3199,10 @@ function sanitizeRngStoredResult(payload) {
             1, 
         duplicateRoll: 
             isRngDuplicatePayload(payload), 
-        modifiers: payload.modifiers ?? [] 
+        modifiers: payload.modifiers ?? [],
+        overallRarityRequirements: payload.overallRarityRequirements ?? null
     }; 
-} 
-
+}
 function isRngDuplicatePayload(payload) { 
     if ( 
         !payload || 
@@ -2834,16 +3738,37 @@ function normalizeRngRarity(rarity) {
 } 
 
 function getRngDisplayRarity(payload) { 
-    const baseRarity = 
-        normalizeRngRarity( 
-            payload && 
-            payload.rarity 
+    if (!payload || typeof payload !== 'object') {
+        return 'unknown';
+    }
+
+    if (payload.finalRarity && typeof payload.finalRarity === 'string') {
+        return normalizeRngRarity(payload.finalRarity);
+    }
+    if (payload.final_rarity && typeof payload.final_rarity === 'string') {
+        return normalizeRngRarity(payload.final_rarity);
+    }
+
+    if (Array.isArray(payload.overallRarityRequirements) && payload.overallRarityRequirements.length > 0) {
+        const basePts = Number(payload.points) || 0;
+        const modPts = Number(payload.modifierPoints) || (
+            Array.isArray(payload.modifiers)
+                ? payload.modifiers.reduce((sum, m) => sum + (Number(m.points) || 0), 0)
+                : 0
         );
+        const totalPoints = basePts + modPts;
 
-   
+        let computed = 'common';
+        for (const tier of payload.overallRarityRequirements) {
+            if (totalPoints >= (tier.minPoints ?? 0)) {
+                computed = tier.rarity;
+            }
+        }
+        return normalizeRngRarity(computed);
+    }
 
-        return baseRarity; 
-} 
+    return 'common';
+}
 
 function applyRngRarityTheme(rarity) { 
     if (
@@ -3118,7 +4043,7 @@ function startRngCardFinishEffects(card) {
 
             void card.offsetWidth;
 
-            const finishPopHandler = event => {
+         const finishPopHandler = event => {
                 if (
                     event.animationName !==
                     'rngRecordCardFinalPop'
@@ -3137,6 +4062,8 @@ function startRngCardFinishEffects(card) {
                     'animationend',
                     finishPopHandler
                 );
+
+                disableForceMute();
             };
 
             card.addEventListener(
@@ -3283,65 +4210,10 @@ function setupDiscoverSoundVolumeBoost() {
         discoverAudioCtx = new AudioCtx();
         const source = discoverAudioCtx.createMediaElementSource(discoverSound);
         discoverGainNode = discoverAudioCtx.createGain();
-        discoverGainNode.gain.value = 1.5;
-        source.connect(discoverGainNode);
-        discoverGainNode.connect(discoverAudioCtx.destination);
-    } catch (err) {
-    }
-}
-
-function fadeAudioVolume(audio, targetVolume, durationMs, onComplete) {
-    if (!audio) return;
-    const startVolume = audio.volume;
-    const startTime = performance.now();
-
-    function step(now) {
-        const elapsed = now - startTime;
-        const progress = Math.min(elapsed / durationMs, 1);
-        audio.volume = Math.max(0, Math.min(1, startVolume + (targetVolume - startVolume) * progress));
-
-        if (progress < 1) {
-            requestAnimationFrame(step);
-        } else if (onComplete) {
-            onComplete();
-        }
-    }
-    requestAnimationFrame(step);
-}
-
-
-
-function setupDiscoverSoundVolumeBoost() {
-    if (!discoverSound || discoverGainNode) return;
-    try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
-        discoverAudioCtx = new AudioCtx();
-        const source = discoverAudioCtx.createMediaElementSource(discoverSound);
-        discoverGainNode = discoverAudioCtx.createGain();
         discoverGainNode.gain.value = 1.6; 
         source.connect(discoverGainNode);
         discoverGainNode.connect(discoverAudioCtx.destination);
     } catch (err) {}
-}
-
-function fadeAudioVolume(audio, targetVolume, durationMs, onComplete) {
-    if (!audio) return;
-    const startVolume = audio.volume;
-    const startTime = performance.now();
-
-    function step(now) {
-        const elapsed = now - startTime;
-        const progress = Math.min(elapsed / durationMs, 1);
-        audio.volume = Math.max(0, Math.min(1, startVolume + (targetVolume - startVolume) * progress));
-
-        if (progress < 1) {
-            requestAnimationFrame(step);
-        } else if (onComplete) {
-            onComplete();
-        }
-    }
-    requestAnimationFrame(step);
 }
 
 function showNewRecordDiscoveredBanner() {
@@ -3355,12 +4227,6 @@ function showNewRecordDiscoveredBanner() {
     banner.textContent = '★ NEW RECORD DISCOVERED! ★';
     generateScreen.appendChild(banner);
 
-    const isMuted = !activityMusic || activityMusic.muted;
-
-    if (!isMuted && activityMusicStarted) {
-        fadeAudioVolume(activityMusic, 0, 150);
-    }
-
     setTimeout(() => {
         if (discoverSound) {
             setupDiscoverSoundVolumeBoost();
@@ -3370,35 +4236,16 @@ function showNewRecordDiscoveredBanner() {
 
             discoverSound.playbackRate = 0.88; 
 
-            if (isMuted || (activityMusic && activityMusic.muted)) {
-                discoverSound.muted = true;
-                discoverSound.volume = 0;
-            } else {
-                discoverSound.muted = false;
-                discoverSound.volume = 1.0;
-            }
+            discoverSound.muted = false;
+            discoverSound.volume = 0.5;
 
             discoverSound.currentTime = 0;
             const playPromise = discoverSound.play();
             if (playPromise && typeof playPromise.catch === 'function') {
                 playPromise.catch(() => {});
             }
-
-            discoverSound.onended = () => {
-                setTimeout(() => {
-                    if (activityMusic && !activityMusic.muted && activityMusicStarted) {
-                        fadeAudioVolume(activityMusic, 0.25, 400);
-                    }
-                }, 500); 
-            };
         }
     }, 450);
-
-    setTimeout(() => {
-        if (activityMusic && !activityMusic.muted && activityMusicStarted && activityMusic.volume === 0) {
-            fadeAudioVolume(activityMusic, 0.25, 400);
-        }
-    }, 4500);
 
     setTimeout(() => {
         banner.classList.add('rngNewDiscoveryFadeOut');
@@ -3658,10 +4505,11 @@ function clearRngLifetimeAnimation() {
 } 
 
 function resetDailyRngFrontend() {  
+    disableForceMute();
     stopRngDailyCountdown();  
     clearLocalRngRollState();  
     clearLocalRngResult(); 
-    clearRngRarityTheme(); 
+    clearRngRarityTheme();
 
     clearRngLifetimeAnimation(); 
     clearRngRecordCardWiggle(); 
@@ -3707,10 +4555,13 @@ function resetDailyRngFrontend() {
 
 function markRngRollComplete(payload) {  
     rngPeriodStatus = "red"; 
+
+    cachedLeaderboards.delete('rng-this-period');
+    cachedLeaderboards.delete('rng-all-time');
     
     saveLocalRngResult( 
         payload 
-    ); 
+    );
 
    
 
@@ -4721,11 +5572,11 @@ function sendRngLifetimeUpdate(payload) {
             version: 1, 
             request: "rng_lifetime_update", 
             info: { 
-                score: 
-                    newLifetimeScore 
+                score: newLifetimeScore,
+                rollScore: totalPoints
             } 
         }) 
-    ); 
+    );
 
     console.log( 
         `📈 RNG lifetime score update sent: ${currentLifetime} + ${totalPoints} = ${newLifetimeScore}` 
@@ -5064,25 +5915,17 @@ function createRngStat(label, value, valueColor = null) {
 function createRngRecordCard(payload, recordText) {  
     const card = document.createElement('div');  
     card.className = 'rngRecordCard';
-    card.style.background =
-        'linear-gradient(135deg, #30343a 0%, #24282d 48%, #13171b 100%)';
 
-    const displayRarity = 
-        getRngDisplayRarity( 
-            payload 
-        ); 
+    const finalRarity = getRngDisplayRarity(payload);
+    const normalizedFinalRarity = normalizeRngRarity(finalRarity);
 
-    const normalizedRarity = 
-        normalizeRngRarity( 
-            displayRarity 
-        ); 
-
-    if (normalizedRarity !== 'unknown') { 
-        card.classList.add( 
-            `rng-rarity-${normalizedRarity}` 
-        ); 
-
+    if (normalizedFinalRarity !== 'unknown') { 
+        card.classList.add(`rng-rarity-${normalizedFinalRarity}`); 
+        card.setAttribute('data-rarity', normalizedFinalRarity);
     } 
+
+    const baseRollPool = normalizeRngRarity(payload.baseRarity || payload.rarity || 'common');
+    card.setAttribute('data-roll-pool', baseRollPool);
 
     const recordHeader = document.createElement('div');  
     recordHeader.className = 'rngRecordHeader';  
@@ -5090,9 +5933,7 @@ function createRngRecordCard(payload, recordText) {
     const recordLabel = document.createElement('div');  
     recordLabel.className = 'rngRecordLabel';  
     recordLabel.textContent = 'Record';  
-
-    recordLabel.style.fontSize = 
-        '28px'; 
+    recordLabel.style.fontSize = '28px'; 
 
     const recordValue = document.createElement('div');  
     recordValue.className = 'rngRecordValue';  
@@ -5106,18 +5947,10 @@ function createRngRecordCard(payload, recordText) {
     );
     const totalEarnedPoints = basePts + modPts;
 
-    let computedRarity = payload.rarity || 'uncommon';
-    if (Array.isArray(payload.overallRarityRequirements)) {
-        for (const tier of payload.overallRarityRequirements) {
-            if (totalEarnedPoints >= (tier.minPoints ?? 0)) {
-                computedRarity = tier.rarity;
-            }
-        }
-    }
+    const displayRarityName = finalRarity;
+    const normalizedDisplayRarity = normalizedFinalRarity;
 
-    const normalizedComputed = normalizeRngRarity(computedRarity);
-
-   const fullRarityContainer = document.createElement('div');
+    const fullRarityContainer = document.createElement('div');
     fullRarityContainer.className = 'rngFullRarityPlaceholder';
 
     const fullRarityHeader = document.createElement('div');
@@ -5126,13 +5959,12 @@ function createRngRecordCard(payload, recordText) {
 
     const fullRarityTitle = document.createElement('div');
     fullRarityTitle.className = 'rngFullRarityTitle';
-    fullRarityTitle.textContent = computedRarity.toUpperCase();
-    fullRarityTitle.setAttribute('data-rarity', normalizedComputed);
+    fullRarityTitle.textContent = displayRarityName.toUpperCase();
+    fullRarityTitle.setAttribute('data-rarity', normalizedDisplayRarity);
 
-    if (RNG_RARITY_COLORS[normalizedComputed]) {
-        fullRarityTitle.style.color = RNG_RARITY_COLORS[normalizedComputed];
+    if (RNG_RARITY_COLORS[normalizedDisplayRarity]) {
+        fullRarityTitle.style.color = RNG_RARITY_COLORS[normalizedDisplayRarity];
     }
-
     const fullRarityPointsSubtitle = document.createElement('div');
     fullRarityPointsSubtitle.className = 'rngFullRaritySubtitle';
     fullRarityPointsSubtitle.textContent = `${totalEarnedPoints} points earned`;
@@ -5149,14 +5981,11 @@ function createRngRecordCard(payload, recordText) {
     const stats = document.createElement('div');  
     stats.className = 'rngStats';  
 
-    const rarityStat = 
-        createRngStat(  
-            'Roll Pool',  
-            displayRarity !== 'unknown' 
-                ? displayRarity 
-                : payload.rarity ?? 'Unknown',  
-            getRngRarityColor(displayRarity)  
-        ); 
+    const rarityStat = createRngStat(  
+        'Roll Pool',  
+        baseRollPool.toUpperCase(),  
+        getRngRarityColor(baseRollPool)  
+    );
 
     const rarityValue =
         rarityStat.querySelector(
@@ -5172,6 +6001,7 @@ function createRngRecordCard(payload, recordText) {
 
         rarityText.textContent =
             rarityValue.textContent.trim();
+            rarityText.setAttribute('data-rarity', baseRollPool);
 
         rarityText.setAttribute(
             'data-rng-shine-text',
@@ -5373,10 +6203,12 @@ modifiersDescription.textContent = 'Roll Pool sets the base drop chance. Modifie
 }  
 
 function showRngRecordResult(payload) {  
+    enableForceMute();
+
     if (rngScrambleTimer) {  
         clearInterval(rngScrambleTimer);  
         rngScrambleTimer = null;  
-    }  
+    } 
 
     if (rngScrambleProgressTimer) {  
         clearInterval(rngScrambleProgressTimer);  
@@ -5964,3 +6796,1894 @@ function initializeRngFrontend() {
 
 
 
+const myCollectionView = document.getElementById('myCollectionView');
+const openPackView = document.getElementById('openPackView');
+const tradesView = document.getElementById('tradesView');
+
+const collectionSearchInput = document.getElementById('collectionSearchInput');
+const collectionSortSelect = document.getElementById('collectionSortSelect');
+const collectionOwnedCheckbox = document.getElementById('collectionOwnedCheckbox');
+const collectionRosterCount = document.getElementById('collectionRosterCount');
+const collectionCardsGrid = document.getElementById('collectionCardsGrid');
+
+let collectionSearchQuery = '';
+let collectionSortOrder = 'rarity_desc';
+let collectionOwnedOnly = false;
+let collectionSearchDebounceTimer = null;
+let collectionSortCooldownUntil = 0;
+let collectionSortCooldownInterval = null;
+
+let totalCatalogCardCount = 1000;
+let totalOwnedCardCount = 0;
+let currentRosterFilteredCount = 1000;
+
+function updateCollectionRosterText() {
+    if (!collectionRosterCount) return;
+
+    if (collectionHasPendingSearch) {
+        collectionRosterCount.textContent = "Searching Trello...";
+        return;
+    }
+
+    const isSearching = Boolean(collectionSearchQuery.trim());
+    const isOwned = Boolean(collectionOwnedOnly);
+
+    const formattedMatch = Number(currentRosterFilteredCount || 0).toLocaleString();
+
+    if (!isSearching && !isOwned) {
+        collectionRosterCount.textContent = `${formattedMatch} cards in roster`;
+    } else if (!isSearching && isOwned) {
+        collectionRosterCount.textContent = `${formattedMatch} cards owned in roster`;
+    } else if (isSearching && !isOwned) {
+        collectionRosterCount.textContent = `${formattedMatch} cards in roster matching "${collectionSearchQuery}"`;
+    } else if (isSearching && isOwned) {
+        collectionRosterCount.textContent = `${formattedMatch} cards owned in roster matching "${collectionSearchQuery}"`;
+    }
+}
+
+
+
+function handleCollectionSortChange(e) {
+    collectionSortOrder = collectionSortSelect.value;
+    triggerCollectionSearchOrFilter();
+}
+function switchCardsSubview(targetView) {
+    window.scrollTo(0, 0);
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+
+    if (targetView !== 'pack') {
+        disableForceMute();
+        isOpeningPack = false;
+    }
+
+    if (myCollectionView) myCollectionView.classList.add('hidden');
+    if (openPackView) openPackView.classList.add('hidden');
+    if (tradesView) tradesView.classList.add('hidden');
+
+   if (targetView === 'collection' && myCollectionView) {
+        myCollectionView.classList.remove('hidden');
+    } else if (targetView === 'pack' && openPackView) {
+        openPackView.classList.remove('hidden');
+        renderPackViewContainer();
+    } else if (targetView === 'trades' && tradesView) {
+        tradesView.classList.remove('hidden');
+    }
+
+    updateScrollRail();
+}
+function setupCollectionControls() {
+    if (collectionSearchInput) {
+        collectionSearchInput.addEventListener('input', (e) => {
+            clearTimeout(collectionSearchDebounceTimer);
+            const val = e.target.value;
+
+            collectionSearchDebounceTimer = setTimeout(() => {
+                collectionSearchQuery = val.trim();
+                triggerCollectionSearchOrFilter();
+            }, 600);
+        });
+    }
+
+    if (collectionSortSelect) {
+        collectionSortSelect.addEventListener('change', handleCollectionSortChange);
+    }
+
+    if (collectionOwnedCheckbox) {
+        collectionOwnedCheckbox.addEventListener('change', (e) => {
+            collectionOwnedOnly = e.target.checked;
+            triggerCollectionSearchOrFilter();
+        });
+    }
+
+    const myColBtn = document.getElementById('myCollectionButton');
+    const openPackBtn = document.getElementById('openPackButton');
+    const tradesBtn = document.getElementById('tradesButton');
+
+    if (myColBtn) {
+        myColBtn.addEventListener('click', () => switchCardsSubview('collection'));
+    }
+    if (openPackBtn) {
+        openPackBtn.addEventListener('click', () => switchCardsSubview('pack'));
+    }
+    if (tradesBtn) {
+        tradesBtn.addEventListener('click', () => switchCardsSubview('trades'));
+    }
+
+    updateCollectionRosterText();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    setupCollectionControls();
+    switchCardsSubview('pack');
+});
+
+let allCollectionCards = [];
+let currentCollectionPage = 1;
+const CARDS_PER_PAGE = 30; 
+const STATS_COOLDOWN_MS = 30 * 1000;              // 30s cooldown for stats
+const COLLECTION_TAB_COOLDOWN_MS = 30 * 1000;     // 30s cooldown when clicking Cards or My Collection
+const COLLECTION_SEARCH_COOLDOWN_MS = 8 * 1000;   // 8s cooldown for search / filter changes
+const SHARE_CARD_COOLDOWN_MS = 15 * 1000;         // 15s cooldown for sharing cards to Discord
+
+let lastStatsRequestTime = 0;
+let lastCollectionTabRequestTime = 0;
+let lastCollectionSearchRequestTime = 0;
+let lastShareCardRequestTime = 0;
+
+let collectionPendingSearchTimer = null;
+let collectionHasPendingSearch = false;
+
+function sendCollectionFilterWebSocket() {
+    console.log(`📡 [COLLECTION FILTER] Query: "${collectionSearchQuery}", Sort: ${collectionSortOrder}, OwnedOnly: ${collectionOwnedOnly}`);
+
+    if (collectionRosterCount) {
+        collectionRosterCount.textContent = "Loading cards from Trello...";
+    }
+
+    if (typeof socket !== 'undefined' && socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({
+            protocol: "cardgame",
+            version: 1,
+            request: "collection_filter_requested",
+            info: {
+                query: collectionSearchQuery,
+                sort: collectionSortOrder,
+                ownedOnly: collectionOwnedOnly
+            }
+        }));
+    } else {
+        console.warn("⚠️ WebSocket not open, cannot request collection data.");
+    }
+}
+
+function triggerCollectionTabRequest() {
+    const now = Date.now();
+    if (now - lastCollectionTabRequestTime < COLLECTION_TAB_COOLDOWN_MS) {
+        console.log("⏳ [THROTTLE] Collection tab on 30s cooldown, ignoring spam.");
+        return;
+    }
+
+    lastCollectionTabRequestTime = now;
+    lastCollectionSearchRequestTime = now;
+
+    if (collectionPendingSearchTimer) {
+        clearTimeout(collectionPendingSearchTimer);
+        collectionPendingSearchTimer = null;
+        collectionHasPendingSearch = false;
+    }
+
+    sendCollectionFilterWebSocket();
+}
+
+function triggerCollectionSearchOrFilter() {
+    const now = Date.now();
+    const elapsed = now - lastCollectionSearchRequestTime;
+
+    if (elapsed >= COLLECTION_SEARCH_COOLDOWN_MS) {
+        if (collectionPendingSearchTimer) {
+            clearTimeout(collectionPendingSearchTimer);
+            collectionPendingSearchTimer = null;
+        }
+        collectionHasPendingSearch = false;
+        lastCollectionSearchRequestTime = now;
+        sendCollectionFilterWebSocket();
+    } else {
+        collectionHasPendingSearch = true;
+        if (collectionRosterCount) {
+            collectionRosterCount.textContent = "Searching Trello...";
+        }
+
+        const remaining = COLLECTION_SEARCH_COOLDOWN_MS - elapsed;
+        if (!collectionPendingSearchTimer) {
+            collectionPendingSearchTimer = setTimeout(() => {
+                collectionPendingSearchTimer = null;
+                if (collectionHasPendingSearch) {
+                    collectionHasPendingSearch = false;
+                    lastCollectionSearchRequestTime = Date.now();
+                    sendCollectionFilterWebSocket();
+                }
+            }, remaining);
+        }
+    }
+}
+
+function triggerCollectionFilterRequest() {
+    triggerCollectionSearchOrFilter();
+}
+
+function requestCardGameStats() {
+    const now = Date.now();
+    if (now - lastStatsRequestTime < STATS_COOLDOWN_MS) {
+        console.log("⏳ [THROTTLE] Stats request on 30s cooldown, ignoring spam.");
+        return;
+    }
+
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+        return;
+    }
+
+    lastStatsRequestTime = now;
+    cardGameStatsRequested = true;
+
+    socket.send(JSON.stringify({
+        protocol: 'cardgame',
+        version: 1,
+        request: 'get_stats'
+    }));
+}
+
+function handleCollectionDataResponse(payload) {
+    if (!payload || typeof payload !== 'object') return;
+
+    allCollectionCards = payload.cards || [];
+    currentCollectionPage = 1; 
+
+    const counts = payload.counts || {};
+    currentRosterFilteredCount = counts.currentFiltered ?? allCollectionCards.length;
+    totalOwnedCardCount = counts.totalOwned ?? 0;
+    totalCatalogCardCount = counts.totalCatalog ?? allCollectionCards.length;
+
+    updateCollectionRosterText();
+    renderCollectionCardGrid();
+}
+function getCardArtworkUrl(card) {
+    const desc = card.desc || '';
+    let fileName = 'tornado.png';
+
+    const imageMatch = desc.match(/(?:^|[\r\n])[ \t]*[-*]?[ \t]*\*{0,2}(?:images?)\*{0,2}[ \t]*:[ \t]*([^\r\n.]+)(?:\.\w+)?/i);
+    if (imageMatch && imageMatch[1].trim()) {
+        fileName = `${imageMatch[1].trim()}.png`;
+    } else {
+        const bottomMatch = desc.match(/(?:^|[\r\n])[ \t]*([PTpt])[ \t]*(?:$|[\r\n])/);
+        if (bottomMatch) {
+            const type = bottomMatch[1].toUpperCase();
+            if (type === 'P') fileName = 'person.png';
+            if (type === 'T') fileName = 'tornado.png';
+        }
+    }
+
+    return `./${fileName}`;
+}
+
+function renderFinishedCardHtml(card, extraClasses = '') {
+    const rarity = (card.rarity || 'common').toLowerCase();
+    const artworkUrl = getCardArtworkUrl(card);
+    const hasGradient = ['transcendent', 'cosmic', 'omnipotent'].includes(rarity);
+    const isOwned = Boolean(card.owned);
+    const isDiscovered = Boolean(card.discovered) || isOwned;
+
+    return `
+        <div class="collectionCardBox owned finishedCard ${extraClasses}" data-rarity="${rarity}" ${hasGradient ? 'data-has-gradient="true"' : ''}>
+            <div class="finishedCardInnerBorder">
+                <div class="finishedCardHeader">
+                    <span class="finishedCardTitle">${card.name}</span>
+                    <span class="finishedCardRarityTag" data-rarity="${rarity}">${rarity.toUpperCase()}</span>
+                </div>
+                <div class="finishedCardArtFrame">
+                    <img src="${artworkUrl}" alt="${card.name}" class="finishedCardArtImg" onerror="this.onerror=null; this.src='./images/tornado.png';" />
+                    ${isDiscovered ? '<span class="cardArtBadge cardDiscoveredBadge">DISCOVERED</span>' : ''}
+                    ${isOwned ? '<span class="cardArtBadge cardOwnedBadge">OWNED</span>' : ''}
+                </div>
+                <div class="finishedCardFooter">
+                    <span class="finishedCardGameTitle">STORM CARDS</span>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+
+function renderCollectionCardGrid() {
+    if (!collectionCardsGrid) return;
+    collectionCardsGrid.innerHTML = '';
+
+    const existingPaginationBar = document.querySelector('.collectionPaginationBar');
+    if (existingPaginationBar) {
+        existingPaginationBar.remove();
+    }
+
+    if (allCollectionCards.length === 0) {
+        collectionCardsGrid.innerHTML = `
+            <div style="grid-column: 1 / -1; text-align: center; color: #94a3b8; padding: 24px; font-size: 14px;">
+                No cards found matching your criteria.
+            </div>
+        `;
+        return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(allCollectionCards.length / CARDS_PER_PAGE));
+    const startIndex = (currentCollectionPage - 1) * CARDS_PER_PAGE;
+    const pageCards = allCollectionCards.slice(startIndex, startIndex + CARDS_PER_PAGE);
+
+    const fragment = document.createDocumentFragment();
+
+        const RNG_GRADIENT_RARITIES = ['transcendent', 'cosmic', 'omnipotent'];
+
+     pageCards.forEach(card => {
+            const isOwned = Boolean(card.owned);
+            const isDiscovered = Boolean(card.discovered) || isOwned;
+            const hasOwnershipError = Boolean(card.ownershipError);
+            const rarityKey = (card.rarity || 'common').toLowerCase();
+            const hasGradient = RNG_GRADIENT_RARITIES.includes(rarityKey);
+
+            const wrap = document.createElement('div');
+
+            if (!isDiscovered) {
+                wrap.innerHTML = `
+                    <div class="collectionCardBox locked" data-rarity="${rarityKey}" ${hasGradient ? 'data-has-gradient="true"' : ''}>
+                        <div class="cardUndiscoveredQuestion">?</div>
+                        <div class="cardUndiscoveredRarity">${rarityKey}</div>
+                    </div>
+                `;
+            } else if (hasOwnershipError) {
+                wrap.innerHTML = `
+                    <div class="collectionCardBox owned cardBoxError" data-rarity="${rarityKey}">
+                        <div class="cardOwnershipErrorBadge">⚠️ ERROR</div>
+                        <div class="collectionCardName">${card.name}</div>
+                        <div class="cardOwnershipErrorNotice">An ownership error has occurred for this card. Please contact DOWDataLab via the technical issues ticket.</div>
+                        <div class="collectionCardRarity">${rarityKey}</div>
+                    </div>
+                `;
+          } else {
+                wrap.innerHTML = renderFinishedCardHtml(card);
+                wrap.firstElementChild.addEventListener('click', () => {
+                    openCardDetailModal(card);
+                });
+            }
+
+            fragment.appendChild(wrap.firstElementChild);
+        });
+
+    collectionCardsGrid.appendChild(fragment);
+
+    const paginationBar = document.createElement('div');
+    paginationBar.className = 'collectionPaginationBar';
+
+    const isFirstPage = currentCollectionPage <= 1;
+    const isLastPage = currentCollectionPage >= totalPages;
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'collectionPageBtn';
+    prevBtn.textContent = '◀ Prev';
+    prevBtn.disabled = isFirstPage;
+    prevBtn.addEventListener('click', () => {
+        if (currentCollectionPage > 1) {
+            currentCollectionPage--;
+            renderCollectionCardGrid();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+    });
+
+    const pageIndicator = document.createElement('span');
+    pageIndicator.className = 'collectionPageIndicator';
+    pageIndicator.textContent = `Page ${currentCollectionPage} of ${totalPages}`;
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'collectionPageBtn';
+    nextBtn.textContent = 'Next ▶';
+    nextBtn.disabled = isLastPage;
+    nextBtn.addEventListener('click', () => {
+        if (currentCollectionPage < totalPages) {
+            currentCollectionPage++;
+            renderCollectionCardGrid();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+    });
+
+  paginationBar.appendChild(prevBtn);
+    paginationBar.appendChild(pageIndicator);
+    paginationBar.appendChild(nextBtn);
+
+    collectionCardsGrid.after(paginationBar);
+}
+
+function parseCardOwnersList(desc) {
+    if (!desc) return [];
+    const match = desc.match(/(?:^|[\r\n])[ \t]*[-*]?[ \t]*\*{0,2}owners?\*{0,2}[ \t]*:[ \t]*([^\r\n]+)/i);
+    if (!match) return [];
+    
+    const entries = match[1].split(/[,;]+/).map(s => s.trim()).filter(Boolean);
+    const sMap = ["th", "st", "nd", "rd"];
+    const formatOrd = n => {
+        const v = n % 100;
+        return `${n}${sMap[(v - 20) % 10] || sMap[v] || sMap[0]}`;
+    };
+
+    return entries.map(e => {
+        const parts = e.split('_');
+        const ownerId = parts[0] || 'Unknown';
+        const editions = parts.filter(p => /^E\d+$/i.test(p)).map(p => formatOrd(parseInt(p.slice(1), 10)));
+        return {
+            owner: `Owner #${ownerId}`,
+            count: editions.length || 1,
+            editionsText: editions.length > 0 ? editions.join(', ') : '1st'
+        };
+    });
+}
+function openCardDetailModal(card) {
+    const existing = document.getElementById('cardInspectModal');
+    if (existing) existing.remove();
+
+   
+    document.body.style.overflow = 'hidden';
+
+    const isOwned = Boolean(card.owned);
+    const totalPts = Number(card.totalPoints ?? card.points ?? 0);
+    const owners = Array.isArray(card.owners) ? card.owners : [];
+
+    const overlay = document.createElement('div');
+    overlay.id = 'cardInspectModal';
+    overlay.className = 'cardInspectOverlay';
+
+    overlay.innerHTML = `
+        <div class="cardInspectBox">
+            <div class="cardInspectCardSlot">
+                ${renderFinishedCardHtml(card)}
+            </div>
+
+            <div class="cardInspectActionRow">
+                <button type="button" class="cardInspectShareBtn ${!isOwned ? 'btn-disabled' : ''}" id="cardInspectShareBtn" ${!isOwned ? 'disabled' : ''}>Share</button>
+                <button type="button" class="cardInspectOwnersBtn" id="cardInspectOwnersBtn">Owners</button>
+            </div>
+
+           <div id="cardInspectOwnersList" class="cardInspectOwnersList hidden">
+                ${owners.length === 0 ? '<div class="cardInspectNoOwners">No recorded owners.</div>' : owners.map(o => {
+                    const editionsList = (o.editionsText || '').split(',').map(s => s.trim()).filter(Boolean);
+                    let formattedEditions = 'None';
+                    if (editionsList.length > 5) {
+                        formattedEditions = `${editionsList.slice(0, 5).join(', ')}, and ${editionsList.length - 5} more`;
+                    } else if (editionsList.length > 0) {
+                        formattedEditions = editionsList.join(', ');
+                    }
+                    return `
+                        <div class="cardInspectOwnerCard">
+                            <div class="ownerLeftCol">
+                                <div class="ownerUsername">${o.username}</div>
+                                <div class="ownerUserId">${o.userId}</div>
+                            </div>
+                            <div class="ownerMidCol">
+                                <div class="ownerCountBadge">${o.count}x</div>
+                            </div>
+                            <div class="ownerRightCol">
+                                <div class="ownerEditionsText">${formattedEditions}</div>
+                            </div>
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+
+            <div class="cardInspectInfoStack">
+                <div class="cardInspectName">${card.name}</div>
+                <div class="cardInspectRarity" data-rarity="${(card.rarity || 'common').toLowerCase()}">${(card.rarity || 'common').toUpperCase()}</div>
+                <div class="cardInspectScore">${totalPts} Points</div>
+            </div>
+
+            <div class="cardInspectModifiersList">
+                <div class="cardInspectModsHeading">Applied Modifiers</div>
+                ${Array.isArray(card.modifiers) && card.modifiers.length > 0 ? card.modifiers.map(m => {
+                    const mRarity = (m.rarity || 'common').toLowerCase();
+                    return `
+                    <div class="highlightModItem" data-rarity="${mRarity}">
+                        <div class="highlightModHeader">
+                            <span class="highlightModRarity">[${mRarity.toUpperCase()}]</span>
+                            <span class="highlightModName">${m.displayName || m.name}</span>
+                            <span class="highlightModPts">(+${m.points} pts)</span>
+                        </div>
+                        <div class="highlightModDesc">${m.description || ''}</div>
+                    </div>
+                    `;
+                }).join('') : '<div style="color:#64748b; font-size:12px; text-align:center; padding: 4px 0;">No modifiers applied</div>'}
+            </div>
+
+            <button type="button" class="cardInspectCloseBtn" id="cardInspectCloseBtn">Close</button>
+        </div>
+    `;
+
+   document.body.appendChild(overlay);
+
+    const closeModal = () => {
+        overlay.remove();
+        document.body.style.overflow = '';
+    };
+
+    overlay.querySelector('#cardInspectCloseBtn')?.addEventListener('click', closeModal);
+    overlay.addEventListener('click', e => { if (e.target === overlay) closeModal(); });
+
+    overlay.querySelector('#cardInspectOwnersBtn')?.addEventListener('click', () => {
+        const list = overlay.querySelector('#cardInspectOwnersList');
+        if (list) list.classList.toggle('hidden');
+    });
+
+    if (isOwned) {
+        overlay.querySelector('#cardInspectShareBtn')?.addEventListener('click', () => {
+            const now = Date.now();
+            const elapsed = now - lastShareCardRequestTime;
+            if (elapsed < SHARE_CARD_COOLDOWN_MS) {
+                const remaining = Math.ceil((SHARE_CARD_COOLDOWN_MS - elapsed) / 1000);
+                showTradeToast(`Share is on cooldown (${remaining}s remaining).`, "info");
+                return;
+            }
+
+            if (!socket || socket.readyState !== WebSocket.OPEN) return;
+
+            lastShareCardRequestTime = now;
+            const trueBaseRarity = card.baseRarity || (card.fullName && card.fullName.includes('_') ? card.fullName.split('_')[0] : card.rarity);
+
+            socket.send(JSON.stringify({
+                protocol: "cardgame",
+                version: 1,
+                request: "share_card",
+                info: {
+                    cardId: card.id,
+                    cardName: card.name,
+                    baseRarity: trueBaseRarity,
+                    rarity: card.rarity,
+                    desc: card.desc,
+                    edition: card.edition || 1,
+                    totalPoints: totalPts,
+                    modifiers: card.modifiers || []
+                }
+            }));
+            showTradeToast("Sharing card to Discord...", "info");
+        });
+    }
+}
+const PACK_LOCAL_RESULT_STORAGE_KEY = 'cardgame_pack_last_result';
+
+let cachedPackOptions = [];
+let packCountdownTimer = null;
+let currentPackRevealCards = [];
+let currentPackRevealIndex = 0;
+let isOpeningPack = false;
+
+function saveLocalPackResult(payload) {
+    try {
+        localStorage.setItem(PACK_LOCAL_RESULT_STORAGE_KEY, JSON.stringify(payload));
+    } catch (e) {}
+}
+
+function loadLocalPackResult() {
+    try {
+        const stored = localStorage.getItem(PACK_LOCAL_RESULT_STORAGE_KEY);
+        return stored ? JSON.parse(stored) : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+function clearLocalPackResult() {
+    try {
+        localStorage.removeItem(PACK_LOCAL_RESULT_STORAGE_KEY);
+    } catch (e) {}
+}
+
+function isCardsCooldownActive() {
+    if (cardsPeriodStatus === "red") {
+        const serverNow = getRngServerNow();
+        if (
+            typeof serverNow === 'number' &&
+            typeof nextCardsResetTimestamp === 'number' &&
+            serverNow >= nextCardsResetTimestamp
+        ) {
+            return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+const PACK_OPTIONS_COOLDOWN_MS = 30 * 1000;
+let lastPackOptionsRequestTime = 0;
+
+function requestPackOptions() {
+    const now = Date.now();
+    if (now - lastPackOptionsRequestTime < PACK_OPTIONS_COOLDOWN_MS) {
+        console.log("⏳ [THROTTLE] Pack options on 30s cooldown, ignoring spam.");
+        return;
+    }
+
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+
+    lastPackOptionsRequestTime = now;
+    socket.send(JSON.stringify({
+        protocol: "cardgame",
+        version: 1,
+        request: "get_pack_options"
+    }));
+}
+
+function handlePackOptionsResponse(data) {
+    if (!data) return;
+    if (data.cardsPeriod) {
+        cardsPeriodStatus = String(data.cardsPeriod).toLowerCase().trim();
+    }
+    cachedPackOptions = data.packs || [];
+    renderPackViewContainer();
+}
+let packModalOverlayElement = null;
+
+function renderPackViewContainer() {
+    if (!openPackView) return;
+    openPackView.innerHTML = '';
+
+    const cooldownActive = isCardsCooldownActive();
+
+    const topControlArea = document.createElement('div');
+    topControlArea.className = 'packTopControlArea';
+
+    if (cooldownActive) {
+        const dailyStatus = document.createElement('div');
+        dailyStatus.className = 'packDailyStatus';
+
+        const dailyMessage = document.createElement('div');
+        dailyMessage.className = 'packDailyMessage';
+        dailyMessage.textContent = 'You have already opened your pack for this period';
+
+        const dailyCountdown = document.createElement('div');
+        dailyCountdown.id = 'packResetCountdownDisplay';
+        dailyCountdown.className = 'packDailyCountdown';
+
+        dailyStatus.appendChild(dailyMessage);
+        dailyStatus.appendChild(dailyCountdown);
+        topControlArea.appendChild(dailyStatus);
+        openPackView.appendChild(topControlArea);
+
+        const lastPackData = loadLocalPackResult();
+        if (lastPackData && Array.isArray(lastPackData.cards) && lastPackData.cards.length > 0) {
+            const showcase = document.createElement('div');
+            showcase.className = 'packLastResultShowcase';
+
+            const title = document.createElement('div');
+            title.className = 'packLastResultTitle';
+            title.textContent = `Last Pack Pull: ${lastPackData.displayName || 'Historical Pack'}`;
+            showcase.appendChild(title);
+
+            const grid = document.createElement('div');
+            grid.className = 'packLastResultGrid';
+
+            const RNG_GRADIENT_RARITIES = ['transcendent', 'cosmic', 'omnipotent'];
+
+            lastPackData.cards.forEach(card => {
+                const cardEl = document.createElement('div');
+                const rarityKey = (card.rarity || 'common').toLowerCase();
+                cardEl.className = 'collectionCardBox owned packLastResultCard';
+                cardEl.dataset.rarity = rarityKey;
+                if (RNG_GRADIENT_RARITIES.includes(rarityKey)) {
+                    cardEl.dataset.hasGradient = "true";
+                }
+
+               cardEl.innerHTML = `
+                    ${renderFinishedCardHtml(card)}
+                    ${!card.duplicate ? '<div class="packLastResultBadgeNew">★ NEW ★</div>' : ''}
+                `;
+                grid.appendChild(cardEl);
+            });
+
+            showcase.appendChild(grid);
+            openPackView.appendChild(showcase);
+        }
+
+        startCardsPackCountdown();
+        return;
+    }
+
+    stopCardsPackCountdown();
+
+    const actionArea = document.createElement('div');
+    actionArea.className = 'packActionArea';
+
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'rngGenerateButton';
+    openBtn.textContent = 'Open Pack';
+    openBtn.addEventListener('click', () => {
+        requestPackOptions();
+        showPackSelectionModal();
+    });
+    actionArea.appendChild(openBtn);
+    topControlArea.appendChild(actionArea);
+    openPackView.appendChild(topControlArea);
+}
+
+function closePackSelectionModal() {
+    if (packModalOverlayElement) {
+        packModalOverlayElement.remove();
+        packModalOverlayElement = null;
+    }
+}
+
+function showPackSelectionModal() {
+    closePackSelectionModal();
+
+    const overlay = document.createElement('div');
+    overlay.className = 'packModalOverlay';
+
+    const modalBox = document.createElement('div');
+    modalBox.className = 'packModalBox';
+
+    const header = document.createElement('div');
+    header.className = 'packModalHeader';
+
+    const title = document.createElement('h3');
+    title.textContent = 'Select a Pack';
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'packModalCloseBtn';
+    closeBtn.textContent = '✕';
+    closeBtn.addEventListener('click', closePackSelectionModal);
+
+    header.appendChild(title);
+    header.appendChild(closeBtn);
+    modalBox.appendChild(header);
+
+    const list = document.createElement('div');
+    list.className = 'packModalList';
+
+    if (!cachedPackOptions || cachedPackOptions.length === 0) {
+        const loading = document.createElement('div');
+        loading.style.textAlign = 'center';
+        loading.style.padding = '20px';
+        loading.style.color = '#94a3b8';
+        loading.textContent = 'Loading packs from Trello...';
+        list.appendChild(loading);
+    } else {
+        cachedPackOptions.forEach(pack => {
+            const item = document.createElement('div');
+            item.className = 'packModalItem';
+
+            const info = document.createElement('div');
+            info.className = 'packModalInfo';
+
+            const name = document.createElement('div');
+            name.className = 'packModalName';
+            name.textContent = pack.displayName;
+
+            const stats = document.createElement('div');
+            stats.className = 'packModalStats';
+            stats.innerHTML = `
+                <div>${Number(pack.discovered || 0).toLocaleString()} of ${Number(pack.totalCards || 0).toLocaleString()} discovered</div>
+                <div>${Number(pack.owned || 0).toLocaleString()} of ${Number(pack.totalCards || 0).toLocaleString()} owned</div>
+            `;
+
+            info.appendChild(name);
+            info.appendChild(stats);
+
+            const openPackBtn = document.createElement('button');
+            openPackBtn.type = 'button';
+            openPackBtn.className = 'packModalItemOpenBtn';
+            openPackBtn.textContent = 'Open';
+            openPackBtn.addEventListener('click', () => {
+                closePackSelectionModal();
+                triggerOpenPack(pack.id, pack.displayName);
+            });
+
+            item.appendChild(info);
+            item.appendChild(openPackBtn);
+            list.appendChild(item);
+        });
+    }
+
+    modalBox.appendChild(list);
+    overlay.appendChild(modalBox);
+
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) {
+            closePackSelectionModal();
+        }
+    });
+
+    document.body.appendChild(overlay);
+    packModalOverlayElement = overlay;
+}
+
+function startCardsPackCountdown() {
+    stopCardsPackCountdown();
+    updateCardsPackCountdownText();
+    packCountdownTimer = setInterval(updateCardsPackCountdownText, 1000);
+}
+
+function stopCardsPackCountdown() {
+    if (packCountdownTimer) {
+        clearInterval(packCountdownTimer);
+        packCountdownTimer = null;
+    }
+}
+
+function updateCardsPackCountdownText() {
+    const el = document.getElementById('packResetCountdownDisplay');
+    if (!el) {
+        stopCardsPackCountdown();
+        return;
+    }
+
+    const serverNow = getRngServerNow();
+    if (!serverNow || !nextCardsResetTimestamp) {
+        el.textContent = 'Calculating reset time...';
+        return;
+    }
+
+    const remaining = nextCardsResetTimestamp - serverNow;
+    if (remaining <= 0) {
+        stopCardsPackCountdown();
+        cardsPeriodStatus = 'green';
+        clearLocalPackResult();
+        requestRngServerTime();
+        requestPackOptions();
+        renderPackViewContainer();
+        return;
+    }
+
+    el.textContent = `Next pack in ${formatRngCountdown(remaining)}`;
+}
+
+function triggerOpenPack(packId, displayName) {
+    if (isOpeningPack) return;
+    isOpeningPack = true;
+    enableForceMute();
+
+    openPackView.innerHTML = `
+        <div class="packOpeningLoadingBox">
+            <div class="loadingSpinner"></div>
+            <div style="font-size: 18px; font-weight: 800; color: #38bdf8;">Opening ${displayName}...</div>
+            <div style="font-size: 13px; color: #94a3b8;">Rolling 20 cards from the archives...</div>
+        </div>
+    `;
+
+    socket.send(JSON.stringify({
+        protocol: "cardgame",
+        version: 1,
+        request: "open_pack",
+        info: { packName: packId }
+    }));
+}
+
+function handlePackError(data) {
+    isOpeningPack = false;
+    disableForceMute();
+    const msg = data?.message || "Failed to open pack.";
+    alert(`❌ Pack Error: ${msg}`);
+    requestPackOptions();
+    renderPackViewContainer();
+}
+
+function handlePackOpenedResult(data) {
+    isOpeningPack = false;
+    cardsPeriodStatus = "red";
+    currentPackRevealCards = data.cards || [];
+    currentPackRevealIndex = 0;
+
+    cachedLeaderboards.delete('daily-pack-score');
+    cachedLeaderboards.delete('cards-net-worth');
+
+    saveLocalPackResult({
+        displayName: data.displayName,
+        cards: currentPackRevealCards,
+        timestamp: Date.now()
+    });
+
+    requestCardGameStats();
+    if (typeof triggerCollectionTabRequest === 'function') {
+        triggerCollectionTabRequest();
+    }
+
+    startPackCardReveal(data.displayName);
+}
+
+const RARITY_LADDER_ORDER = [
+    'omnipotent',
+    'cosmic',
+    'transcendent',
+    'divine',
+    'celestial',
+    'mythical',
+    'legendary',
+    'epic',
+    'rare',
+    'uncommon',
+    'common'
+];
+
+const RARITY_FLASH_COLORS = {
+    common: '#22c55e',
+    uncommon: '#94a3b8',
+    rare: '#38bdf8',
+    epic: '#c084fc',
+    legendary: '#facc15',
+    mythical: '#ef4444',
+    celestial: '#60a5fa',
+    divine: '#a3e635',
+    transcendent: '#ff5599',
+    cosmic: '#a855f7',
+    omnipotent: '#ffffff'
+};
+
+function getHighestRarityInPack(cards) {
+    if (!Array.isArray(cards) || cards.length === 0) return 'common';
+    let highestIndex = RARITY_LADDER_ORDER.length - 1;
+    for (const c of cards) {
+        const r = (c.rarity || 'common').toLowerCase();
+        const idx = RARITY_LADDER_ORDER.indexOf(r);
+        if (idx !== -1 && idx < highestIndex) {
+            highestIndex = idx;
+        }
+    }
+    return RARITY_LADDER_ORDER[highestIndex];
+}
+
+function playPackCardFlash(rarity) {
+    const rKey = (rarity || 'common').toLowerCase();
+    const flashColor = RARITY_FLASH_COLORS[rKey] || '#38bdf8';
+
+    const oldFlash = document.getElementById('packRarityFlashOverlay');
+    if (oldFlash) oldFlash.remove();
+
+    const flashEl = document.createElement('div');
+    flashEl.id = 'packRarityFlashOverlay';
+    flashEl.className = 'packRarityFlashActive';
+    flashEl.style.setProperty('background-color', flashColor, 'important');
+    flashEl.style.setProperty('box-shadow', `0 0 100px 40px ${flashColor}, inset 0 0 120px #ffffff`, 'important');
+
+    document.body.appendChild(flashEl);
+
+    setTimeout(() => {
+        if (flashEl && flashEl.parentNode) {
+            flashEl.remove();
+        }
+    }, 1000);
+}
+
+function startPackCardReveal(packDisplayName) {
+    if (!openPackView) return;
+    openPackView.innerHTML = '';
+
+    const stageWrapper = document.createElement('div');
+    stageWrapper.className = 'packRevealStageWrapper';
+
+    const leftStack = document.createElement('div');
+    leftStack.id = 'packSideCardsLeft';
+    leftStack.className = 'packSideCardsLeft';
+
+    const rightStack = document.createElement('div');
+    rightStack.id = 'packSideCardsRight';
+    rightStack.className = 'packSideCardsRight';
+
+    const centerContainer = document.createElement('div');
+    centerContainer.className = 'packRevealContainer';
+
+    const header = document.createElement('div');
+    header.className = 'packRevealHeader';
+    header.innerHTML = `
+        <div class="packRevealTitle">${packDisplayName}</div>
+        <div id="packRevealCounter" class="packRevealCounter">Card 1 of ${currentPackRevealCards.length}</div>
+    `;
+    centerContainer.appendChild(header);
+
+    const cardSlot = document.createElement('div');
+    cardSlot.id = 'packRevealCardSlot';
+    cardSlot.className = 'packRevealCardSlot';
+    centerContainer.appendChild(cardSlot);
+
+   const actionsRow = document.createElement('div');
+    actionsRow.className = 'packRevealActionsRow';
+
+    const nextBtn = document.createElement('button');
+    nextBtn.id = 'packRevealNextBtn';
+    nextBtn.type = 'button';
+    nextBtn.className = 'packRevealNextBtn';
+    nextBtn.textContent = 'Next Card ▶';
+    nextBtn.addEventListener('click', () => {
+        advancePackCardReveal(packDisplayName);
+    });
+
+    const openAllBtn = document.createElement('button');
+    openAllBtn.id = 'packRevealOpenAllBtn';
+    openAllBtn.type = 'button';
+    openAllBtn.className = 'packRevealNextBtn packRevealOpenAllBtn';
+    openAllBtn.textContent = 'Open All ⏩';
+    openAllBtn.addEventListener('click', () => {
+        skipPackCardReveal(packDisplayName);
+    });
+
+    actionsRow.appendChild(nextBtn);
+    actionsRow.appendChild(openAllBtn);
+    centerContainer.appendChild(actionsRow);
+
+    stageWrapper.appendChild(leftStack);
+    stageWrapper.appendChild(centerContainer);
+    stageWrapper.appendChild(rightStack);
+
+    openPackView.appendChild(stageWrapper);
+
+    renderCurrentRevealCard(packDisplayName);
+}
+
+function skipPackCardReveal(packDisplayName) {
+    isCardRevealSpinning = false;
+    currentPackRevealIndex = currentPackRevealCards.length;
+    renderPackSummaryScreen(packDisplayName);
+}
+
+let isCardRevealSpinning = false;
+
+function renderCurrentRevealCard(packDisplayName) {
+    const slot = document.getElementById('packRevealCardSlot');
+    const counter = document.getElementById('packRevealCounter');
+    const nextBtn = document.getElementById('packRevealNextBtn');
+    let detailsBox = document.getElementById('packCardDetailsBox');
+
+    if (!slot || !counter) return;
+
+    const total = currentPackRevealCards.length;
+    counter.textContent = `Card ${currentPackRevealIndex + 1} of ${total}`;
+
+    const card = currentPackRevealCards[currentPackRevealIndex];
+    if (!card) return;
+
+    slot.innerHTML = '';
+    if (detailsBox) detailsBox.remove();
+
+    isCardRevealSpinning = true;
+    if (nextBtn) {
+        nextBtn.disabled = true;
+    }
+
+    const startCardSpinAndRip = () => {
+        slot.innerHTML = '';
+
+        const mysteryBox = document.createElement('div');
+        mysteryBox.className = 'collectionCardBox packCardMystery packCardSpin1s';
+        mysteryBox.innerHTML = `
+            <div class="packCardMysteryPattern">? ? ? ? ? ? ? ? ? ?</div>
+            <div class="packCardMysteryMainQ">?</div>
+        `;
+        slot.appendChild(mysteryBox);
+
+        setTimeout(() => {
+            if (!slot.contains(mysteryBox)) return;
+
+            slot.innerHTML = '';
+
+            const ripContainer = document.createElement('div');
+            ripContainer.className = 'packMysteryRippingContainer';
+            ripContainer.innerHTML = `
+                <div class="packMysteryRipHalf packMysteryRipHalfTop">
+                    <div class="packCardMysteryPattern">? ? ? ? ?</div>
+                </div>
+                <div class="packMysteryRipHalf packMysteryRipHalfBottom">
+                    <div class="packCardMysteryPattern">? ? ? ? ?</div>
+                </div>
+            `;
+            slot.appendChild(ripContainer);
+
+           setTimeout(() => {
+                playPackCardFlash(card.rarity);
+
+                slot.innerHTML = '';
+
+                const cardWrapper = document.createElement('div');
+                cardWrapper.innerHTML = renderFinishedCardHtml(card, 'packRevealedCardAnim');
+                slot.appendChild(cardWrapper.firstElementChild);
+
+                const centerContainer = document.querySelector('.packRevealContainer');
+                if (centerContainer) {
+                    const textDetails = document.createElement('div');
+                    textDetails.id = 'packCardDetailsBox';
+                    textDetails.className = 'packCardTextDetails packRevealedCardAnim';
+                   function formatOrdinalEdition(n) {
+                        if (!n) return 'N/A';
+                        const s = ["th", "st", "nd", "rd"];
+                        const v = n % 100;
+                        return `${n}${s[(v - 20) % 10] || s[v] || s[0]} Edition`;
+                    }
+const modText = Array.isArray(card.modifiers) && card.modifiers.length > 0
+                        ? card.modifiers.map(m => `${m.displayName || m.name} (+${m.points})`).join(', ')
+                        : 'None';
+
+                    const totalPts = Number(card.totalPoints ?? card.points ?? 0);
+                    const basePts = Number(card.points ?? 0);
+                    const modPts = Number(card.modifierPoints ?? 0);
+
+                    textDetails.innerHTML = `
+                        <div class="packCardTextName">${card.name}</div>
+                        <div class="packCardTextLine">Edition: <span style="color:#fde047; font-weight:800;">${formatOrdinalEdition(card.edition)}</span></div>
+                        ${!card.duplicate ? '<div class="packCardTextNew">★ NEW ★</div>' : ''}
+                        <div class="packCardTextLine">Total Points: <span style="color:#69e58f; font-weight:800;">${totalPts}</span></div>
+                        <div class="packCardTextLine">Rarity: <span class="packCardTextRarity" data-rarity="${(card.rarity || 'common').toLowerCase()}">${(card.rarity || 'common').toUpperCase()}</span></div>
+                        <div class="packCardTextLine" style="margin-top: 4px;">Modifiers: <span style="color:#cbd5e1; font-weight:700;">${modText}</span></div>
+                    `;
+
+                    const actionsRowEl = centerContainer.querySelector('.packRevealActionsRow') || document.getElementById('packRevealNextBtn');
+                    if (actionsRowEl) {
+                        centerContainer.insertBefore(textDetails, actionsRowEl);
+                    } else {
+                        centerContainer.appendChild(textDetails);
+                    }
+                }
+
+                isCardRevealSpinning = false;
+                if (nextBtn) {
+                    nextBtn.disabled = false;
+                    if (currentPackRevealIndex >= total - 1) {
+                        nextBtn.textContent = 'Finish Opening ✔';
+                        nextBtn.classList.add('finishBtn');
+                    } else {
+                        nextBtn.textContent = 'Next Card ▶';
+                        nextBtn.classList.remove('finishBtn');
+                    }
+                }
+            }, 380);
+        }, 1000);
+    };
+
+  if (currentPackRevealIndex === 0) {
+        const cleanPackTitle = (packDisplayName || 'HISTORICAL')
+            .replace(/\bpack\b/gi, '')
+            .trim()
+            .toUpperCase();
+
+        const foilWrapper = document.createElement('div');
+        foilWrapper.className = 'packFoilWrapper packFoilClickable';
+        foilWrapper.innerHTML = `
+            <div class="packFoilTopPrompt">✦ CLICK TO OPEN PACK ✦</div>
+            <div class="packFoilTopPart">
+                <div class="packFoilCrimpHeader"></div>
+                <div class="packFoilGameTitle">STORMCARDS</div>
+                <div class="packFoilPackName">${cleanPackTitle} PACK</div>
+            </div>
+            <div class="packFoilBottomPart">
+                <div class="packFoilSubTitle">CARD COLLECTION GAME</div>
+
+                <!-- Scattered Background Decoration -->
+                <div class="packFoilDecoBackground">
+                    <img src="./tornadovector.png" class="packDecoItem decoTornado1" alt="" />
+                    <img src="./carvector.png" class="packDecoItem decoCar1" alt="" />
+                    <div class="packDecoItem packDecoCard decoCard1"><span class="decoQ">?</span></div>
+                    <img src="./tornadovector.png" class="packDecoItem decoTornado2" alt="" />
+                    <div class="packDecoItem packDecoCard decoCard2"><span class="decoQ">?</span></div>
+                    <img src="./carvector.png" class="packDecoItem decoCar2" alt="" />
+                </div>
+
+                <div class="packFoilBottomCenter">
+                    <div class="packFoilDetailsText">20 CARDS INSIDE</div>
+                </div>
+
+                <div class="packFoilCrimpFooter"></div>
+            </div>
+        `;
+        slot.appendChild(foilWrapper);
+
+        let hasTorn = false;
+        foilWrapper.addEventListener('click', () => {
+            if (hasTorn) return;
+            hasTorn = true;
+            foilWrapper.classList.remove('packFoilClickable');
+            foilWrapper.classList.add('ripping');
+
+            setTimeout(() => {
+                startCardSpinAndRip();
+            }, 800);
+        });
+    } else {
+        startCardSpinAndRip();
+    }
+}
+
+function advancePackCardReveal(packDisplayName) {
+    if (isCardRevealSpinning) return;
+
+    const card = currentPackRevealCards[currentPackRevealIndex];
+    if (card) {
+        const leftStack = document.getElementById('packSideCardsLeft');
+        const rightStack = document.getElementById('packSideCardsRight');
+
+        const targetStack = (currentPackRevealIndex % 2 === 0) ? leftStack : rightStack;
+        if (targetStack) {
+            const sideCard = document.createElement('div');
+            const rarityKey = (card.rarity || 'common').toLowerCase();
+            sideCard.className = 'collectionCardBox owned packSideCardItem';
+            sideCard.dataset.rarity = rarityKey;
+
+            const RNG_GRADIENT_RARITIES = ['transcendent', 'cosmic', 'omnipotent'];
+            if (RNG_GRADIENT_RARITIES.includes(rarityKey)) {
+                sideCard.dataset.hasGradient = "true";
+            }
+
+           sideCard.className = 'collectionCardBox locked packSideCardItem';
+            sideCard.dataset.rarity = rarityKey;
+            sideCard.innerHTML = `
+                <div class="cardUndiscoveredQuestion" style="font-size: 30px; margin-bottom: 2px;">?</div>
+                <div class="cardUndiscoveredRarity" style="font-size: 7.5px;">${rarityKey}</div>
+            `;
+
+            targetStack.appendChild(sideCard);
+        }
+    }
+
+    if (currentPackRevealIndex < currentPackRevealCards.length - 1) {
+        currentPackRevealIndex++;
+        renderCurrentRevealCard(packDisplayName);
+    } else {
+        renderPackSummaryScreen(packDisplayName);
+    }
+}
+
+function renderPackSummaryScreen(packDisplayName) {
+    disableForceMute();
+    if (!openPackView) return;
+    openPackView.innerHTML = '';
+
+    const summaryBox = document.createElement('div');
+    summaryBox.className = 'packSummaryBox';
+
+    const newCardsCount = currentPackRevealCards.filter(c => !c.duplicate).length;
+
+    summaryBox.innerHTML = `
+        <h2 style="color: #38bdf8; margin: 0 0 10px 0;">Pack Opening Complete!</h2>
+        <p style="color: #cbd5e1; margin: 0 0 20px 0;">You opened the <strong>${packDisplayName}</strong> and pulled 20 cards (${newCardsCount} newly discovered).</p>
+        <button id="packSummaryDoneBtn" type="button" class="packSummaryReturnBtn">Return to Packs</button>
+    `;
+
+    openPackView.appendChild(summaryBox);
+
+    document.getElementById('packSummaryDoneBtn')?.addEventListener('click', () => {
+        requestPackOptions();
+        renderPackViewContainer();
+    });
+}
+
+
+const cachedLeaderboards = new Map();
+let activeLeaderboardView = 'cards-net-worth';
+
+function requestLeaderboard(boardType, force = false) {
+    activeLeaderboardView = boardType;
+
+    const cached = cachedLeaderboards.get(boardType);
+    if (!force && cached && cached.status !== 'aggregating' && Array.isArray(cached.entries) && cached.entries.length > 0) {
+        renderLeaderboard(cached);
+        return;
+    }
+
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+
+    if (leaderboardsContent) {
+        let listContainer = document.getElementById('leaderboardListContainer');
+        if (!listContainer) {
+            listContainer = document.createElement('div');
+            listContainer.id = 'leaderboardListContainer';
+            leaderboardsContent.appendChild(listContainer);
+        }
+        listContainer.innerHTML = '<div class="lbLoading">Loading leaderboard from Trello...</div>';
+    }
+
+    socket.send(JSON.stringify({
+        protocol: "cardgame",
+        version: 1,
+        request: "get_leaderboard",
+        info: { boardType: boardType }
+    }));
+}
+
+function handleIncomingLeaderboardData(data) {
+    if (!data || !data.boardType) return;
+    cachedLeaderboards.set(data.boardType, data);
+
+    if (activeLeaderboardView === data.boardType) {
+        renderLeaderboard(data);
+    }
+}
+
+function renderLeaderboard(data) {
+    if (!leaderboardsContent) return;
+    let listContainer = document.getElementById('leaderboardListContainer');
+    if (!listContainer) {
+        listContainer = document.createElement('div');
+        listContainer.id = 'leaderboardListContainer';
+        leaderboardsContent.appendChild(listContainer);
+    }
+    listContainer.innerHTML = '';
+
+    if (data && data.status === 'aggregating') {
+        listContainer.innerHTML = `
+            <div class="lbAggregatingBox">
+                <div class="loadingSpinner"></div>
+                <div class="lbAggregatingTitle">Aggregating the leaderboard, check back later.</div>
+                <div class="lbAggregatingSubtitle">Calculating total card portfolio values across player collections...</div>
+            </div>
+        `;
+        return;
+    }
+
+    const entries = (data && data.entries) || [];
+    if (entries.length === 0) {
+        listContainer.innerHTML = '<div class="lbEmpty">No scores recorded for this leaderboard yet.</div>';
+        return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    entries.forEach(item => {
+        const row = document.createElement('div');
+        row.className = `lbRow rank-${item.rank}`;
+
+        const rankBadge = document.createElement('div');
+        rankBadge.className = 'lbRank';
+        rankBadge.textContent = `#${item.rank}`;
+
+        const avatarImg = document.createElement('img');
+        avatarImg.className = 'lbAvatar';
+        avatarImg.alt = item.username;
+        avatarImg.src = item.avatarUrl || 'https://cdn.discordapp.com/embed/avatars/0.png';
+        avatarImg.onerror = () => {
+            avatarImg.src = 'https://cdn.discordapp.com/embed/avatars/0.png';
+        };
+
+        const usernameText = document.createElement('div');
+        usernameText.className = 'lbUsername';
+        usernameText.textContent = item.username;
+
+        const scoreBadge = document.createElement('div');
+        scoreBadge.className = 'lbScore';
+        scoreBadge.textContent = `${Number(item.score || 0).toLocaleString()} pts`;
+
+        row.appendChild(rankBadge);
+        row.appendChild(avatarImg);
+        row.appendChild(usernameText);
+        row.appendChild(scoreBadge);
+        fragment.appendChild(row);
+    });
+
+    listContainer.appendChild(fragment);
+    updateScrollRail();
+}
+
+
+
+let currentAuthenticatedUserId = null;
+let verifiedTradeTarget = null;
+let tradeSenderCatalog = [];
+let tradeTargetCatalog = [];
+let stagedGiveCards = [];
+let stagedWantCards = [];
+
+function showTradeToast(message, type = 'info') {
+    let toast = document.getElementById('tradeToastBanner');
+    if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'tradeToastBanner';
+        toast.className = 'tradeToastBanner';
+        document.body.appendChild(toast);
+    }
+    toast.className = `tradeToastBanner toast-${type} toast-visible`;
+    toast.innerHTML = `<span class="tradeToastIcon">${type === 'error' ? '⚠️' : (type === 'success' ? '✅' : 'ℹ️')}</span> <span class="tradeToastText">${message}</span>`;
+    
+    if (toast.fadeTimer) clearTimeout(toast.fadeTimer);
+    toast.fadeTimer = setTimeout(() => {
+        toast.classList.remove('toast-visible');
+    }, 4500);
+}
+
+function initializeTradesFrontend() {
+    setupTradeListeners();
+    fetchTradesData();
+    renderStagedCardsLists();
+    updateScrollRail();
+}
+
+function setupTradeListeners() {
+    const tradesViewContainer = document.getElementById('tradesView');
+    if (tradesViewContainer && !tradesViewContainer.dataset.delegationInitialized) {
+        tradesViewContainer.dataset.delegationInitialized = "true";
+        tradesViewContainer.addEventListener('click', (e) => {
+            const btn = e.target.closest('button');
+            if (!btn) return;
+
+            const action = btn.dataset.tradeAction;
+            const cardId = btn.dataset.cardId;
+
+            if (action === 'accept' && cardId) {
+                acceptTrade(cardId);
+            } else if (action === 'decline' && cardId) {
+                declineTrade(cardId);
+            } else if (action === 'cancel' && cardId) {
+                cancelTrade(cardId);
+            } else if (btn.classList.contains('tradeItemRemoveBtn')) {
+                const side = btn.dataset.side;
+                const index = Number(btn.dataset.index);
+                if (side && !isNaN(index)) {
+                    removeStagedCard(side, index);
+                }
+            }
+        });
+    }
+
+    const verifyBtn = document.getElementById('tradeVerifyTargetBtn');
+    if (verifyBtn && !verifyBtn.dataset.initialized) {
+        verifyBtn.dataset.initialized = "true";
+        verifyBtn.addEventListener('click', requestVerifyTradeRecipient);
+    }
+
+    const addGiveBtn = document.getElementById('tradeAddGiveCardBtn');
+    if (addGiveBtn && !addGiveBtn.dataset.initialized) {
+        addGiveBtn.dataset.initialized = "true";
+        addGiveBtn.addEventListener('click', addGiveCardToTrade);
+    }
+
+    const addWantBtn = document.getElementById('tradeAddWantCardBtn');
+    if (addWantBtn && !addWantBtn.dataset.initialized) {
+        addWantBtn.dataset.initialized = "true";
+        addWantBtn.addEventListener('click', addWantCardToTrade);
+    }
+
+    const sendBtn = document.getElementById('tradeSendOfferBtn');
+    if (sendBtn && !sendBtn.dataset.initialized) {
+        sendBtn.dataset.initialized = "true";
+        sendBtn.addEventListener('click', sendFinalTradeOffer);
+    }
+
+    const senderSelect = document.getElementById('tradeSenderCardSelect');
+    if (senderSelect && !senderSelect.dataset.initialized) {
+        senderSelect.dataset.initialized = "true";
+        senderSelect.addEventListener('change', () => populateEditions('sender'));
+    }
+
+    const targetSelect = document.getElementById('tradeTargetCardSelect');
+    if (targetSelect && !targetSelect.dataset.initialized) {
+        targetSelect.dataset.initialized = "true";
+        targetSelect.addEventListener('change', () => populateEditions('target'));
+    }
+
+    const senderSearch = document.getElementById('tradeSenderSearchInput');
+    if (senderSearch && !senderSearch.dataset.initialized) {
+        senderSearch.dataset.initialized = "true";
+        senderSearch.addEventListener('input', (e) => {
+            const query = e.target.value.toLowerCase().trim();
+            filterCardDropdown('tradeSenderCardSelect', tradeSenderCatalog, query, 'sender');
+        });
+    }
+
+    const targetSearch = document.getElementById('tradeTargetSearchInput');
+    if (targetSearch && !targetSearch.dataset.initialized) {
+        targetSearch.dataset.initialized = "true";
+        targetSearch.addEventListener('input', (e) => {
+            const query = e.target.value.toLowerCase().trim();
+            filterCardDropdown('tradeTargetCardSelect', tradeTargetCatalog, query, 'target');
+        });
+    }
+}
+
+function setRecipientFeedback(text, type = "error") {
+    const feedback = document.getElementById('tradeTargetFeedback');
+    const input = document.getElementById('tradeTargetUserIdInput');
+    if (!feedback || !input) return;
+
+    if (!text) {
+        feedback.textContent = "";
+        feedback.className = "tradeFeedbackText hidden";
+        input.classList.remove('input-error', 'input-success');
+        return;
+    }
+
+    feedback.textContent = text;
+    feedback.className = `tradeFeedbackText feedback-${type}`;
+    input.classList.remove('input-error', 'input-success');
+    input.classList.add(type === 'error' ? 'input-error' : 'input-success');
+}
+
+function requestVerifyTradeRecipient() {
+    const input = document.getElementById('tradeTargetUserIdInput');
+    const rawTargetId = input ? input.value.trim() : '';
+    const cleanId = rawTargetId.replace(/[<@!>]/g, '');
+
+    setRecipientFeedback("");
+
+    if (!cleanId) {
+        setRecipientFeedback("⚠️ Please enter a Discord User ID.", "error");
+        showTradeToast("Please enter a Discord User ID.", "error");
+        return;
+    }
+
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+        showTradeToast("Connection not ready. Reconnecting...", "error");
+        return;
+    }
+
+    showTradeToast("Locating player...", "info");
+    socket.send(JSON.stringify({
+        protocol: "cardgame",
+        version: 1,
+        request: "check_trade_recipient",
+        info: { targetUserId: cleanId }
+    }));
+}
+
+function handleTradeRecipientResult(data) {
+    verifiedTradeTarget = data.recipient;
+    tradeSenderCatalog = data.senderCards || [];
+    tradeTargetCatalog = data.targetCards || [];
+    stagedGiveCards = [];
+    stagedWantCards = [];
+
+    setRecipientFeedback(`✅ Verified player: ${verifiedTradeTarget.username}`, "success");
+
+    const body = document.getElementById('tradeCreateBody');
+    if (body) body.classList.remove('hidden');
+
+    const nameDisplay = document.getElementById('tradeTargetUsernameDisplay');
+    if (nameDisplay) nameDisplay.textContent = `${verifiedTradeTarget.username} (THEIR SIDE)`;
+
+    const sSearch = document.getElementById('tradeSenderSearchInput');
+    if (sSearch) sSearch.value = '';
+    const tSearch = document.getElementById('tradeTargetSearchInput');
+    if (tSearch) tSearch.value = '';
+
+    filterCardDropdown('tradeSenderCardSelect', tradeSenderCatalog, '', 'sender');
+    filterCardDropdown('tradeTargetCardSelect', tradeTargetCatalog, '', 'target');
+    renderStagedCardsLists();
+    showTradeToast(`Verified: ${verifiedTradeTarget.username}`, "success");
+    updateScrollRail();
+}
+
+function filterCardDropdown(selectId, catalog, query, side = 'sender') {
+    const select = document.getElementById(selectId);
+    if (!select) return;
+
+    select.innerHTML = '';
+    const filtered = catalog.filter(c => {
+        if (!query) return true;
+        return c.name.toLowerCase().includes(query) || c.rarity.toLowerCase().includes(query);
+    });
+
+    if (filtered.length === 0) {
+        select.innerHTML = '<option value="">-- No matching cards --</option>';
+        const editionSelect = document.getElementById(side === 'sender' ? 'tradeSenderEditionSelect' : 'tradeTargetEditionSelect');
+        if (editionSelect) editionSelect.innerHTML = '<option value="">-- Edition --</option>';
+        return;
+    }
+
+    const defaultOpt = document.createElement('option');
+    defaultOpt.value = '';
+    defaultOpt.textContent = query ? `-- ${filtered.length} Card${filtered.length > 1 ? 's' : ''} Found --` : '-- Choose Card --';
+    select.appendChild(defaultOpt);
+
+    filtered.forEach(c => {
+        const opt = document.createElement('option');
+        opt.value = c.cardId;
+        opt.textContent = `[${c.rarity.toUpperCase()}] ${c.name}`;
+        select.appendChild(opt);
+    });
+
+    if (query && filtered.length > 0) {
+        select.value = filtered[0].cardId;
+        populateEditions(side);
+    } else {
+        const editionSelect = document.getElementById(side === 'sender' ? 'tradeSenderEditionSelect' : 'tradeTargetEditionSelect');
+        if (editionSelect) editionSelect.innerHTML = '<option value="">-- Edition --</option>';
+    }
+}
+
+function populateEditions(side) {
+    const isSender = side === 'sender';
+    const cardSelect = document.getElementById(isSender ? 'tradeSenderCardSelect' : 'tradeTargetCardSelect');
+    const editionSelect = document.getElementById(isSender ? 'tradeSenderEditionSelect' : 'tradeTargetEditionSelect');
+    const catalog = isSender ? tradeSenderCatalog : tradeTargetCatalog;
+
+    if (!cardSelect || !editionSelect) return;
+    editionSelect.innerHTML = '<option value="">-- Edition --</option>';
+
+    const cardId = cardSelect.value;
+    if (!cardId) return;
+
+    const card = catalog.find(c => c.cardId === cardId);
+    if (!card || !Array.isArray(card.editions)) return;
+
+    card.editions.forEach((ed, idx) => {
+        const opt = document.createElement('option');
+        opt.value = ed;
+        opt.textContent = `Edition ${ed}`;
+        if (idx === 0) opt.selected = true;
+        editionSelect.appendChild(opt);
+    });
+}
+
+function addGiveCardToTrade() {
+    const cardSelect = document.getElementById('tradeSenderCardSelect');
+    const editionSelect = document.getElementById('tradeSenderEditionSelect');
+    if (!cardSelect || !editionSelect) return;
+
+    const cardId = cardSelect.value;
+    const edition = Number(editionSelect.value);
+    if (!cardId || !edition) {
+        showTradeToast("Please choose a card and edition.", "error");
+        return;
+    }
+
+    const item = tradeSenderCatalog.find(c => c.cardId === cardId);
+    if (!item) return;
+
+    if (stagedGiveCards.some(c => c.cardId === cardId && c.edition === edition)) {
+        showTradeToast("This edition is already added.", "error");
+        return;
+    }
+
+    stagedGiveCards.push({ cardId: item.cardId, name: item.name, rarity: item.rarity, edition: edition });
+    renderStagedCardsLists();
+}
+
+function addWantCardToTrade() {
+    const cardSelect = document.getElementById('tradeTargetCardSelect');
+    const editionSelect = document.getElementById('tradeTargetEditionSelect');
+    if (!cardSelect || !editionSelect) return;
+
+    const cardId = cardSelect.value;
+    const edition = Number(editionSelect.value);
+    if (!cardId || !edition) {
+        showTradeToast("Please choose a card and edition.", "error");
+        return;
+    }
+
+    const item = tradeTargetCatalog.find(c => c.cardId === cardId);
+    if (!item) return;
+
+    if (stagedWantCards.some(c => c.cardId === cardId && c.edition === edition)) {
+        showTradeToast("This edition is already added.", "error");
+        return;
+    }
+
+    stagedWantCards.push({ cardId: item.cardId, name: item.name, rarity: item.rarity, edition: edition });
+    renderStagedCardsLists();
+}
+
+function removeStagedCard(side, index) {
+    if (side === 'give') stagedGiveCards.splice(index, 1);
+    else stagedWantCards.splice(index, 1);
+    renderStagedCardsLists();
+}
+
+function buildTradePillHtml(c, isRemovable = false, side = '', idx = 0) {
+    return `
+        <div class="tradeItemPill" data-rarity="${c.rarity}">
+            <div class="tradePillCornerAccent left"></div>
+            <div class="tradePillRarityBadge">[${c.rarity.toUpperCase()}]</div>
+            <div class="tradePillCardName">${c.name}</div>
+            <div class="tradePillEditionBadge">(Edition ${c.edition})</div>
+            ${isRemovable ? `<button type="button" class="tradeItemRemoveBtn" data-side="${side}" data-index="${idx}" aria-label="Remove card">✕</button>` : ''}
+            <div class="tradePillCornerAccent right"></div>
+        </div>
+    `;
+}
+
+function renderStagedCardsLists() {
+    const giveList = document.getElementById('tradeGiveCardsList');
+    const wantList = document.getElementById('tradeWantCardsList');
+
+    if (giveList) {
+        giveList.innerHTML = stagedGiveCards.length === 0
+            ? '<div class="tradeEmptySlotText">No cards selected to give</div>'
+            : stagedGiveCards.map((c, idx) => buildTradePillHtml(c, true, 'give', idx)).join('');
+    }
+
+    if (wantList) {
+        wantList.innerHTML = stagedWantCards.length === 0
+            ? '<div class="tradeEmptySlotText">No cards selected to receive</div>'
+            : stagedWantCards.map((c, idx) => buildTradePillHtml(c, true, 'want', idx)).join('');
+    }
+
+    updateScrollRail();
+}
+
+function sendFinalTradeOffer() {
+    if (!verifiedTradeTarget) {
+        showTradeToast("Please find and verify a target player first.", "error");
+        return;
+    }
+    if (stagedGiveCards.length === 0 && stagedWantCards.length === 0) {
+        showTradeToast("A trade must include at least one card.", "error");
+        return;
+    }
+
+    showTradeToast("Sending trade offer...", "info");
+    socket.send(JSON.stringify({
+        protocol: "cardgame",
+        version: 1,
+        request: "create_trade",
+        info: {
+            receiverUserId: verifiedTradeTarget.userId,
+            giveCards: stagedGiveCards,
+            wantCards: stagedWantCards
+        }
+    }));
+}
+
+function handleTradeCreated(data) {
+    showTradeToast("Trade offer sent! A Discord notification was dispatched.", "success");
+    stagedGiveCards = [];
+    stagedWantCards = [];
+    verifiedTradeTarget = null;
+    document.getElementById('tradeCreateBody')?.classList.add('hidden');
+    const targetInput = document.getElementById('tradeTargetUserIdInput');
+    if (targetInput) targetInput.value = '';
+    setRecipientFeedback("");
+    fetchTradesData();
+}
+
+function fetchTradesData() {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({
+        protocol: "cardgame",
+        version: 1,
+        request: "get_trades"
+    }));
+}
+
+function renderTradesData(data) {
+    const incomingList = document.getElementById('tradeIncomingList');
+    const outgoingList = document.getElementById('tradeOutgoingList');
+    const recentList = document.getElementById('tradeRecentList');
+
+    if (incomingList) {
+        const items = data.incoming || [];
+        incomingList.innerHTML = items.length === 0
+            ? '<div class="tradeEmptySlotText">No pending incoming trade offers.</div>'
+            : items.map(t => renderTradeOfferCard(t, 'incoming')).join('');
+    }
+
+    if (outgoingList) {
+        const items = data.outgoing || [];
+        outgoingList.innerHTML = items.length === 0
+            ? '<div class="tradeEmptySlotText">No pending outgoing trade offers.</div>'
+            : items.map(t => renderTradeOfferCard(t, 'outgoing')).join('');
+    }
+
+    if (recentList) {
+        const items = data.recent || [];
+        recentList.innerHTML = items.length === 0
+            ? '<div class="tradeEmptySlotText">No trade activity in the last 48 hours.</div>'
+            : items.map(t => renderRecentTradeCard(t)).join('');
+    }
+
+    updateScrollRail();
+}
+
+function renderTradeOfferCard(t, type) {
+    const isIncoming = type === 'incoming';
+    const partnerName = isIncoming ? t.senderUsername : t.receiverUsername;
+
+    const givePills = (t.giveCards && t.giveCards.length > 0)
+        ? t.giveCards.map(c => buildTradePillHtml(c, false)).join('')
+        : '<div class="tradeEmptySlotText" style="padding: 6px 0;">None</div>';
+
+    const wantPills = (t.wantCards && t.wantCards.length > 0)
+        ? t.wantCards.map(c => buildTradePillHtml(c, false)).join('')
+        : '<div class="tradeEmptySlotText" style="padding: 6px 0;">None</div>';
+
+    return `
+        <div class="tradeCardBox">
+            <div class="tradeCardBoxHeader">
+                <span>${isIncoming ? 'From: ' : 'Sent To: '}<strong>${partnerName}</strong></span>
+                <span class="tradeCardDate">${new Date(t.createdAt).toLocaleDateString()}</span>
+            </div>
+            <div class="tradeCardOfferDetails">
+                <div class="tradeExchangeCol">
+                    <span class="tradeExchangeLabel">${isIncoming ? 'They Offer:' : 'You Offer:'}</span>
+                    <div class="tradeBadgesWrap">${givePills}</div>
+                </div>
+                <div class="tradeExchangeArrow">⇄</div>
+                <div class="tradeExchangeCol">
+                    <span class="tradeExchangeLabel">${isIncoming ? 'They Request:' : 'You Request:'}</span>
+                    <div class="tradeBadgesWrap">${wantPills}</div>
+                </div>
+            </div>
+            <div class="tradeCardActions">
+                ${isIncoming ? `
+                    <button type="button" class="tradeActionAcceptBtn" data-trade-action="accept" data-card-id="${t.cardId}">Accept Trade</button>
+                    <button type="button" class="tradeActionDeclineBtn" data-trade-action="decline" data-card-id="${t.cardId}">Decline</button>
+                ` : `
+                    <button type="button" class="tradeActionCancelBtn" data-trade-action="cancel" data-card-id="${t.cardId}">Cancel Offer</button>
+                `}
+            </div>
+        </div>
+    `;
+}
+
+function renderRecentTradeCard(t) {
+    const statusColor = t.status === 'accepted' ? '#22c55e' : (t.status === 'declined' ? '#ef4444' : '#94a3b8');
+
+    const isMeSender = String(t.senderId).trim() === String(currentAuthenticatedUserId).trim();
+    const partnerName = isMeSender 
+        ? (t.receiverUsername || 'Player') 
+        : (t.senderUsername || 'Player');
+
+    const givePills = (t.giveCards && t.giveCards.length > 0)
+        ? t.giveCards.map(c => buildTradePillHtml(c, false)).join('')
+        : '<div class="tradeEmptySlotText" style="padding: 4px 0;">None</div>';
+
+    const wantPills = (t.wantCards && t.wantCards.length > 0)
+        ? t.wantCards.map(c => buildTradePillHtml(c, false)).join('')
+        : '<div class="tradeEmptySlotText" style="padding: 4px 0;">None</div>';
+
+    return `
+        <div class="tradeCardBox recentTrade">
+            <div class="tradeCardBoxHeader">
+                <span>Trade With: <strong>${partnerName}</strong></span>
+                <span style="color:${statusColor}; font-weight:800; text-transform:uppercase;">${t.status}</span>
+            </div>
+            <div class="tradeCardOfferDetails" style="margin: 4px 0;">
+                <div class="tradeExchangeCol">
+                    <span class="tradeExchangeLabel">${isMeSender ? 'You Offered:' : 'They Offered:'}</span>
+                    <div class="tradeBadgesWrap">${givePills}</div>
+                </div>
+                <div class="tradeExchangeArrow">⇄</div>
+                <div class="tradeExchangeCol">
+                    <span class="tradeExchangeLabel">${isMeSender ? 'You Requested:' : 'They Requested:'}</span>
+                    <div class="tradeBadgesWrap">${wantPills}</div>
+                </div>
+            </div>
+            <div class="tradeCardDate">${new Date(t.timestamp).toLocaleString()}</div>
+        </div>
+    `;
+}
+function removeStagedCard(side, index) {
+    if (side === 'give') stagedGiveCards.splice(index, 1);
+    else stagedWantCards.splice(index, 1);
+    renderStagedCardsLists();
+}
+
+function acceptTrade(tradeCardId) {
+    showTradeToast("Processing trade acceptance...", "info");
+    socket.send(JSON.stringify({
+        protocol: "cardgame",
+        version: 1,
+        request: "accept_trade",
+        info: { tradeCardId }
+    }));
+}
+
+function declineTrade(tradeCardId) {
+    showTradeToast("Declining trade...", "info");
+    socket.send(JSON.stringify({
+        protocol: "cardgame",
+        version: 1,
+        request: "decline_trade",
+        info: { tradeCardId }
+    }));
+}
+
+function cancelTrade(tradeCardId) {
+    showTradeToast("Canceling offer...", "info");
+    socket.send(JSON.stringify({
+        protocol: "cardgame",
+        version: 1,
+        request: "cancel_trade",
+        info: { tradeCardId }
+    }));
+}
+
+function handleTradeActionResult(data) {
+    showTradeToast(data.message, "success");
+    fetchTradesData();
+    requestCardGameStats();
+}
